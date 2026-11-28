@@ -1,0 +1,33 @@
+# Root environment files
+/.env
+/.env.*
+
+# Backend dependencies and runtime
+/backend/vendor/
+/backend/node_modules/
+/backend/.phpunit.result.cache
+
+# Frontend dependencies and build
+/frontend/node_modules/
+/frontend/dist/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Private recovery evidence and database backups
+/recovery-evidence/
+*.backup
+*.bak
+*.old
+*.sql
+*.dump
+
+# Local database files
+*.sqlite
+*.sqlite-*
+*.db
+
+# Local AI agent setup instructions
+/backend/AGENTS.md
+/backend/CLAUDE.md

@@ -1,0 +1,362 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import {
+  ArrowLeft, BarChart3, Banknote, CheckCircle2, Clock3, LoaderCircle,
+  RefreshCw, ShieldCheck, Store, TrendingUp, Wallet,
+} from 'lucide-react'
+import api from '../lib/api'
+import './AdminFinancePage.css'
+
+const today = new Date().toISOString().slice(0, 10)
+const initialDateRange = {
+  from: new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10),
+  to: today,
+}
+
+const money = (value) => new Intl.NumberFormat('id-ID', {
+  style: 'currency',
+  currency: 'IDR',
+  maximumFractionDigits: 0,
+}).format(Number(value) || 0)
+
+const statusNames = {
+  submitting: 'Dikirim',
+  awaiting_approval: 'Menunggu OTP',
+  approving: 'Mengirim persetujuan',
+  rejecting: 'Mengirim penolakan',
+  processing: 'Diproses',
+  provider_unknown: 'Perlu diperiksa',
+  paid: 'Berhasil',
+  failed: 'Gagal',
+  rejected: 'Ditolak',
+}
+
+export default function AdminFinancePage() {
+  const navigate = useNavigate()
+  const [insights, setInsights] = useState(null)
+  const [shops, setShops] = useState([])
+  const [withdrawals, setWithdrawals] = useState([])
+  const [payoutConfigured, setPayoutConfigured] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [otpValues, setOtpValues] = useState({})
+  const [reasons, setReasons] = useState({})
+  const [amounts, setAmounts] = useState({})
+  const [filters, setFilters] = useState(initialDateRange)
+
+  const loadData = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const [insightResponse, payoutResponse] = await Promise.all([
+        api.get('/admin/insights', { params: filters }),
+        api.get('/admin/payouts'),
+      ])
+      setInsights(insightResponse.data)
+      setShops(payoutResponse.data.shops || [])
+      setWithdrawals(payoutResponse.data.withdrawals?.data || [])
+      setPayoutConfigured(Boolean(payoutResponse.data.payout_configured))
+    } catch (requestError) {
+      if (requestError.response?.status === 401) {
+        sessionStorage.removeItem('tokoku_token')
+        navigate('/auth?redirect=/admin/insights', { replace: true })
+        return
+      }
+      setError(requestError.response?.data?.message || 'Data insight dan payout gagal dimuat.')
+    } finally {
+      setLoading(false)
+    }
+  }, [filters, navigate])
+
+  useEffect(() => {
+    let active = true
+    api.get('/user')
+      .then(({ data }) => {
+        if (!active) return
+        if ((data.user ?? data).role !== 'admin') {
+          setError('Akses ditolak. Halaman ini hanya untuk administrator.')
+          setLoading(false)
+          return
+        }
+        loadData()
+      })
+      .catch((requestError) => {
+        if (!active) return
+        if (requestError.response?.status === 401) {
+          sessionStorage.removeItem('tokoku_token')
+          navigate('/auth?redirect=/admin/insights', { replace: true })
+        } else {
+          setError(requestError.response?.data?.message || 'Hak akses admin gagal diperiksa.')
+          setLoading(false)
+        }
+      })
+    return () => { active = false }
+  }, [loadData, navigate])
+
+  const runAction = async (key, action, successMessage) => {
+    setBusy(key)
+    setError('')
+    setNotice('')
+    try {
+      const { data } = await action()
+      setNotice(data.message || successMessage)
+      await loadData()
+    } catch (requestError) {
+      setError(requestError.response?.data?.message || 'Tindakan payout gagal diproses.')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const createPayout = (shop) => {
+    const amount = Number(amounts[shop.id])
+    if (!Number.isInteger(amount) || amount < 1000) {
+      setError('Masukkan jumlah pencairan minimal Rp1.000.')
+      return
+    }
+    if (!window.confirm(`Buat payout ${money(amount)} untuk ${shop.name}?`)) return
+
+    runAction(`create-${shop.id}`, () => api.post('/admin/payouts', {
+      shop_id: shop.id,
+      amount,
+    }), 'Payout berhasil dibuat.')
+  }
+
+  const approvePayout = (withdrawal) => {
+    const otp = otpValues[withdrawal.id] || ''
+    if (!/^\d{4,10}$/.test(otp)) {
+      setError('Masukkan OTP Midtrans 4 sampai 10 digit.')
+      return
+    }
+    runAction(`approve-${withdrawal.id}`, () => api.post(
+      `/admin/payouts/${withdrawal.id}/approve`,
+      { otp },
+    ), 'Persetujuan payout berhasil dikirim.')
+  }
+
+  const rejectPayout = (withdrawal) => {
+    const reason = reasons[withdrawal.id]?.trim()
+    if (!reason || reason.length < 5) {
+      setError('Alasan penolakan harus berisi minimal 5 karakter.')
+      return
+    }
+    if (!window.confirm(`Tolak payout ${withdrawal.withdrawal_number} dan kembalikan saldo?`)) return
+    runAction(`reject-${withdrawal.id}`, () => api.post(
+      `/admin/payouts/${withdrawal.id}/reject`,
+      { reason },
+    ), 'Payout ditolak dan saldo dikembalikan.')
+  }
+
+  const formatPeriod = (period) => {
+    if (!period) return 'Belum ada data'
+    const [year, month] = period.split('-')
+    return new Date(Number(year), Number(month) - 1).toLocaleDateString('id-ID', {
+      month: 'long',
+      year: 'numeric',
+    })
+  }
+
+  return (
+    <main className="admin-finance-page">
+      <header className="admin-finance-top">
+        <Link to="/"><ArrowLeft size={17} /> Beranda</Link>
+        <strong><ShieldCheck size={20} /> SiToko.id Admin</strong>
+      </header>
+
+      <div className="admin-finance-content">
+        <nav className="admin-finance-nav" aria-label="Navigasi admin">
+          <Link className="active" to="/admin/insights"><BarChart3 size={16} /> Insight & Payout</Link>
+          <Link to="/admin/moderation"><ShieldCheck size={16} /> Moderasi</Link>
+          <Link to="/admin/payments"><Banknote size={16} /> Pengaturan pembayaran</Link>
+          <Link to="/admin/shops"><Store size={16} /> Persetujuan toko</Link>
+        </nav>
+
+        <div className="admin-finance-heading">
+          <div>
+            <span>RINGKASAN BISNIS</span>
+            <h1>Insight & pembayaran seller</h1>
+            <p>Pantau performa marketplace dan kelola pencairan saldo seller.</p>
+          </div>
+          <button type="button" className="finance-refresh" onClick={loadData} disabled={loading}>
+            {loading ? <LoaderCircle className="spin" size={16} /> : <RefreshCw size={16} />}
+            Perbarui
+          </button>
+        </div>
+
+        {error && <div className="finance-alert error" role="alert">{error}</div>}
+        {notice && <div className="finance-alert success" role="status"><CheckCircle2 size={17} />{notice}</div>}
+
+        <section className="finance-section">
+          <div className="finance-section-heading">
+            <div>
+              <h2>Insight marketplace</h2>
+              <p>Data penjualan pesanan selesai dan telah dibayar.</p>
+            </div>
+            <div className="finance-date-filters">
+              <label>Dari <input type="date" value={filters.from} max={filters.to} onChange={(event) => setFilters((current) => ({ ...current, from: event.target.value }))} /></label>
+              <label>Sampai <input type="date" value={filters.to} min={filters.from} onChange={(event) => setFilters((current) => ({ ...current, to: event.target.value }))} /></label>
+            </div>
+          </div>
+
+          {loading && !insights ? <p className="finance-empty">Memuat insight...</p> : insights && (
+            <>
+              <div className="finance-stat-grid">
+                <article><span><Wallet size={17} /> Saldo seller tersedia</span><strong>{money(insights.wallets.available_balance)}</strong></article>
+                <article><span><Clock3 size={17} /> Saldo tertahan</span><strong>{money(insights.wallets.pending_balance)}</strong></article>
+                <article><span><TrendingUp size={17} /> Seller baru</span><strong>{(insights.seller_growth || []).reduce((sum, item) => sum + Number(item.new_sellers), 0)}</strong></article>
+                <article><span><Banknote size={17} /> Refund perlu ditindaklanjuti</span><strong>{money(insights.pending_refunds?.amount)} <small>({insights.pending_refunds?.request_count || 0})</small></strong></article>
+              </div>
+
+              <div className="finance-tables-grid">
+                <div className="finance-table-wrap">
+                  <h3>Produk terlaris</h3>
+                  {(insights.top_listings || []).length ? (
+                    <table>
+                      <thead><tr><th>Produk</th><th>Toko</th><th>Terjual</th><th>Penjualan</th></tr></thead>
+                      <tbody>{insights.top_listings.map((item) => (
+                        <tr key={`${item.listing_id}-${item.shop_id}`}>
+                          <td>{item.listing_title}</td><td>{item.shop_name || '-'}</td>
+                          <td>{item.sold_quantity}</td><td>{money(item.sales_amount)}</td>
+                        </tr>
+                      ))}</tbody>
+                    </table>
+                  ) : <p className="finance-empty">Belum ada penjualan pada rentang tanggal ini.</p>}
+                </div>
+                <div className="finance-table-wrap">
+                  <h3>Toko dengan penjualan tertinggi</h3>
+                  {(insights.top_shops || []).length ? (
+                    <table>
+                      <thead><tr><th>Toko</th><th>Pesanan selesai</th><th>Penjualan</th></tr></thead>
+                      <tbody>{insights.top_shops.map((item) => (
+                        <tr key={item.shop_id}>
+                          <td>{item.shop_name || '-'}</td><td>{item.completed_orders}</td><td>{money(item.sales_amount)}</td>
+                        </tr>
+                      ))}</tbody>
+                    </table>
+                  ) : <p className="finance-empty">Belum ada data penjualan toko.</p>}
+                </div>
+              </div>
+
+              <div className="finance-lower-grid">
+                <div className="finance-table-wrap">
+                  <h3>Pertumbuhan seller</h3>
+                  {(insights.seller_growth || []).length ? (
+                    <table>
+                      <thead><tr><th>Periode</th><th>Seller baru</th></tr></thead>
+                      <tbody>{insights.seller_growth.map((item) => (
+                        <tr key={item.period}><td>{formatPeriod(item.period)}</td><td>{item.new_sellers}</td></tr>
+                      ))}</tbody>
+                    </table>
+                  ) : <p className="finance-empty">Belum ada seller baru pada rentang ini.</p>}
+                </div>
+                <div className="finance-table-wrap">
+                  <h3>Ringkasan payout</h3>
+                  {(insights.payouts || []).length ? (
+                    <table>
+                      <thead><tr><th>Status</th><th>Permintaan</th><th>Jumlah</th></tr></thead>
+                      <tbody>{insights.payouts.map((item) => (
+                        <tr key={item.status}><td>{statusNames[item.status] || item.status}</td><td>{item.request_count}</td><td>{money(item.amount)}</td></tr>
+                      ))}</tbody>
+                    </table>
+                  ) : <p className="finance-empty">Belum ada riwayat payout.</p>}
+                </div>
+              </div>
+            </>
+          )}
+        </section>
+
+        <section className="finance-section">
+          <div className="finance-section-heading">
+            <div>
+              <h2>Saldo siap dicairkan</h2>
+              <p>Buat payout untuk rekening seller yang sudah terdaftar.</p>
+            </div>
+            {!payoutConfigured && <span className="finance-config-warning">Kredensial Midtrans Iris belum lengkap</span>}
+          </div>
+          {shops.length ? (
+            <div className="finance-table-wrap">
+              <table>
+                <thead><tr><th>Toko / seller</th><th>Rekening</th><th>Saldo tersedia</th><th>Jumlah payout</th><th></th></tr></thead>
+                <tbody>{shops.map((shop) => (
+                  <tr key={shop.id}>
+                    <td>{shop.name}<small>{shop.seller_name}</small></td>
+                    <td>{shop.payout_account
+                      ? `${shop.payout_account.bank_code.toUpperCase()} · ${shop.payout_account.account_holder} · ${shop.payout_account.masked_account_number}`
+                      : 'Rekening belum diatur'}</td>
+                    <td>{money(shop.available_balance)}</td>
+                    <td>
+                      <label className="finance-amount">
+                        <span className="sr-only">Jumlah payout untuk {shop.name}</span>
+                        <input
+                          type="number" min="1000" max={shop.available_balance} step="1000"
+                          value={amounts[shop.id] ?? ''}
+                          onChange={(event) => setAmounts((current) => ({ ...current, [shop.id]: event.target.value }))}
+                          placeholder="Rp"
+                        />
+                      </label>
+                    </td>
+                    <td><button type="button" className="finance-action primary" disabled={!payoutConfigured || busy === `create-${shop.id}` || !shop.payout_account} onClick={() => createPayout(shop)}>
+                      {busy === `create-${shop.id}` ? <LoaderCircle className="spin" size={15} /> : <Banknote size={15} />} Buat payout
+                    </button></td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          ) : <p className="finance-empty">Belum ada saldo seller yang tersedia untuk dicairkan.</p>}
+        </section>
+
+        <section className="finance-section">
+          <div className="finance-section-heading">
+            <div>
+              <h2>Riwayat dan persetujuan payout</h2>
+              <p>Payout baru memerlukan persetujuan OTP Midtrans sebelum transfer diproses.</p>
+            </div>
+          </div>
+          {withdrawals.length ? (
+            <div className="finance-table-wrap">
+              <table>
+                <thead><tr><th>Seller</th><th>Jumlah / rekening</th><th>Status</th><th>Tindakan</th></tr></thead>
+                <tbody>{withdrawals.map((withdrawal) => (
+                  <tr key={withdrawal.id}>
+                    <td>{withdrawal.shop?.name}<small>{withdrawal.withdrawal_number}</small></td>
+                    <td>{money(withdrawal.amount)}<small>{withdrawal.payout_account
+                      ? `${withdrawal.payout_account.bank_code.toUpperCase()} · ${withdrawal.payout_account.account_holder} · ${withdrawal.payout_account.masked_account_number}`
+                      : 'Rekening tidak tersedia'}</small></td>
+                    <td><span className={`finance-status ${withdrawal.status}`}>{statusNames[withdrawal.status] || withdrawal.status}</span></td>
+                    <td>
+                      {withdrawal.status === 'awaiting_approval' && (
+                        <div className="finance-row-actions">
+                          <input
+                            type="text" inputMode="numeric" maxLength={10} placeholder="OTP Midtrans"
+                            aria-label={`OTP Midtrans untuk ${withdrawal.withdrawal_number}`}
+                            value={otpValues[withdrawal.id] || ''}
+                            onChange={(event) => setOtpValues((current) => ({ ...current, [withdrawal.id]: event.target.value }))}
+                          />
+                          <button type="button" className="finance-action primary" disabled={busy === `approve-${withdrawal.id}`} onClick={() => approvePayout(withdrawal)}>Setujui</button>
+                          <input
+                            type="text" maxLength={500} placeholder="Alasan penolakan"
+                            aria-label={`Alasan penolakan ${withdrawal.withdrawal_number}`}
+                            value={reasons[withdrawal.id] || ''}
+                            onChange={(event) => setReasons((current) => ({ ...current, [withdrawal.id]: event.target.value }))}
+                          />
+                          <button type="button" className="finance-action danger" disabled={busy === `reject-${withdrawal.id}`} onClick={() => rejectPayout(withdrawal)}>Tolak</button>
+                        </div>
+                      )}
+                      {withdrawal.provider_reference && !['paid', 'failed', 'rejected'].includes(withdrawal.status) && (
+                        <button type="button" className="finance-action" disabled={busy === `refresh-${withdrawal.id}`} onClick={() => runAction(`refresh-${withdrawal.id}`, () => api.post(`/admin/payouts/${withdrawal.id}/refresh`), 'Status payout diperbarui.')}>
+                          {busy === `refresh-${withdrawal.id}` ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />} Periksa status
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          ) : <p className="finance-empty">Belum ada permintaan payout.</p>}
+        </section>
+      </div>
+    </main>
+  )
+}

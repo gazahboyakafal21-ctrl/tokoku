@@ -1,0 +1,369 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import {
+  ArrowLeft, ArrowRight, Ban, Box, CheckCircle2, Clock3, CreditCard,
+  LoaderCircle, PackageCheck, PackageOpen, RefreshCw, ShoppingBag, Truck, XCircle,
+} from 'lucide-react'
+import api from '../lib/api'
+import { getOrderStatus, orderStatusLabels } from '../lib/orderStatus'
+import './OrdersPage.css'
+
+const tabs = [
+  { id: 'all', label: 'Semua', icon: ShoppingBag },
+  { id: 'awaiting_payment', label: 'Menunggu pembayaran', icon: Clock3 },
+  { id: 'processing', label: 'Diproses', icon: Box },
+  { id: 'shipped', label: 'Dikirim', icon: Truck },
+  { id: 'completed', label: 'Selesai', icon: CheckCircle2 },
+  { id: 'cancelled', label: 'Dibatalkan', icon: XCircle },
+]
+
+const statusClassNames = {
+  awaiting_payment: 'orders-status-waiting',
+  processing: 'orders-status-processing',
+  shipped: 'orders-status-shipped',
+  completed: 'orders-status-completed',
+  cancelled: 'orders-status-cancelled',
+}
+
+function requestOrders(page) {
+  return api.get('/orders', { params: { page } }).then(({ data }) => data)
+}
+
+function formatPrice(amount) {
+  return `Rp${Number(amount || 0).toLocaleString('id-ID')}`
+}
+
+function formatDate(value) {
+  if (!value) return 'Tanggal tidak tersedia'
+  return new Date(value).toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  })
+}
+
+function getPaymentActions(order) {
+  const canCancel = order.can_cancel === true
+  const expiration = order.payment_expires_at ? Date.parse(order.payment_expires_at) : NaN
+  const expired = Number.isFinite(expiration) && expiration <= Date.now()
+  let paymentUrl = null
+
+  if (canCancel && !expired && typeof order.payment_url === 'string') {
+    try {
+      const url = new URL(order.payment_url)
+      const isSnapUrl = url.protocol === 'https:'
+        && ['app.midtrans.com', 'app.sandbox.midtrans.com'].includes(url.hostname)
+        && url.pathname.startsWith('/snap/')
+        && url.pathname.length > '/snap/'.length
+
+      if (isSnapUrl) paymentUrl = url.href
+    } catch {
+      paymentUrl = null
+    }
+  }
+
+  return { canCancel, expired, paymentUrl }
+}
+
+export default function OrdersPage() {
+  const [orders, setOrders] = useState([])
+  const [activeTab, setActiveTab] = useState('all')
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [actionError, setActionError] = useState('')
+  const [actionMessage, setActionMessage] = useState('')
+  const [cancellingOrderId, setCancellingOrderId] = useState(null)
+  const [page, setPage] = useState(1)
+  const [pagination, setPagination] = useState({ current_page: 1, last_page: 1, per_page: 20, total: 0 })
+
+  const loadOrders = useCallback(() => {
+    setLoading(true)
+    setError('')
+    requestOrders(page)
+      .then((data) => {
+        setOrders(data.data || [])
+        setPagination({
+          current_page: data.current_page || page,
+          last_page: data.last_page || 1,
+          per_page: data.per_page || 20,
+          total: data.total || 0,
+        })
+      })
+      .catch((requestError) => {
+        console.error('Pesanan pengguna:', requestError)
+        setError('Pesanan gagal dimuat. Periksa koneksi lalu coba lagi.')
+      })
+      .finally(() => setLoading(false))
+  }, [page])
+
+  useEffect(() => {
+    let active = true
+    requestOrders(page)
+      .then((result) => {
+        if (active) {
+          setOrders(result.data || [])
+          setPagination({
+            current_page: result.current_page || page,
+            last_page: result.last_page || 1,
+            per_page: result.per_page || 20,
+            total: result.total || 0,
+          })
+        }
+      })
+      .catch((requestError) => {
+        console.error('Pesanan pengguna:', requestError)
+        if (active) setError('Pesanan gagal dimuat. Periksa koneksi lalu coba lagi.')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [page])
+
+  const ordersWithStatus = useMemo(() => (
+    orders.map((order) => ({ ...order, displayStatus: getOrderStatus(order) }))
+  ), [orders])
+
+  const counts = useMemo(() => {
+    const result = Object.fromEntries(tabs.map(({ id }) => [id, 0]))
+    result.all = ordersWithStatus.length
+    ordersWithStatus.forEach(({ displayStatus }) => {
+      result[displayStatus] += 1
+    })
+    return result
+  }, [ordersWithStatus])
+
+  const visibleOrders = activeTab === 'all'
+    ? ordersWithStatus
+    : ordersWithStatus.filter(({ displayStatus }) => displayStatus === activeTab)
+
+  const cancelOrder = async (order) => {
+    if (!window.confirm('Batalkan pesanan ini? Stok akan dikembalikan ke toko.')) return
+
+    setCancellingOrderId(order.id)
+    setActionError('')
+    setActionMessage('')
+
+    try {
+      const { data } = await api.post(`/orders/${order.id}/cancel`)
+      setActionMessage(data.message || 'Pesanan berhasil dibatalkan.')
+      loadOrders()
+    } catch (requestError) {
+      console.error('Pembatalan pesanan:', requestError)
+      setActionError(
+        requestError.response?.data?.message
+        || 'Pesanan gagal dibatalkan. Periksa koneksi lalu coba lagi.'
+      )
+      if (requestError.response?.status === 409) loadOrders()
+    } finally {
+      setCancellingOrderId(null)
+    }
+  }
+
+  return (
+    <main className="orders-page">
+      <div className="orders-container">
+        <Link to="/profile" className="orders-back-link">
+          <ArrowLeft size={16} /> Kembali ke profil
+        </Link>
+
+        <section className="orders-hero">
+          <div>
+            <span className="orders-kicker">RUANG BELANJAMU</span>
+            <h1>Pesanan Saya</h1>
+            <p>Pantau setiap pesanan dan lihat perkembangannya dengan mudah.</p>
+          </div>
+          <div className="orders-hero-art" aria-hidden="true">
+            <PackageCheck size={52} />
+          </div>
+          <div className="orders-summary">
+            <span>Total pesanan</span>
+            <strong>{pagination.total}</strong>
+            <small>transaksi di SiToko.id</small>
+          </div>
+        </section>
+
+        <section className="orders-panel" aria-label="Daftar pesanan">
+          <div className="orders-tabs" role="tablist" aria-label="Filter status pesanan">
+            {tabs.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === id}
+                className={`orders-tab ${activeTab === id ? 'is-active' : ''}`}
+                onClick={() => setActiveTab(id)}
+              >
+                <Icon size={16} />
+                <span>{label}</span>
+                <b>{counts[id]}</b>
+              </button>
+            ))}
+          </div>
+
+          {actionError && <p className="orders-action-feedback is-error" role="alert">{actionError}</p>}
+          {actionMessage && <p className="orders-action-feedback" role="status">{actionMessage}</p>}
+
+          {loading ? (
+            <div className="orders-state">
+              <LoaderCircle className="orders-spinner" size={30} />
+              <strong>Memuat pesanan...</strong>
+              <span>Sebentar ya, kami siapkan riwayat belanjamu.</span>
+            </div>
+          ) : error ? (
+            <div className="orders-state">
+              <span className="orders-state-icon is-error"><RefreshCw size={24} /></span>
+              <strong>Pesanan belum bisa ditampilkan</strong>
+              <span>{error}</span>
+              <button type="button" className="orders-retry" onClick={loadOrders}>
+                <RefreshCw size={15} /> Coba lagi
+              </button>
+            </div>
+          ) : visibleOrders.length === 0 ? (
+            <div className="orders-state">
+              <span className="orders-state-icon"><PackageOpen size={25} /></span>
+              <strong>
+                {activeTab === 'all'
+                  ? 'Belum ada pesanan'
+                  : `Belum ada pesanan ${orderStatusLabels[activeTab].toLowerCase()}`}
+              </strong>
+              <span>Pesananmu akan terlihat di sini setelah kamu berbelanja.</span>
+              <Link to="/products" className="orders-shop-link">
+                Jelajahi produk <ArrowRight size={15} />
+              </Link>
+            </div>
+          ) : (
+            <div className="orders-list">
+              {visibleOrders.map((order) => (
+                <article className="order-card" key={order.id}>
+                  <header className="order-card-header">
+                    <div className="order-card-meta">
+                      <span className="order-shop-icon"><ShoppingBag size={17} /></span>
+                      <div>
+                        <strong>Pesanan {order.order_number}</strong>
+                        <span>{formatDate(order.created_at)}</span>
+                      </div>
+                    </div>
+                    <span className={`orders-status ${statusClassNames[order.displayStatus]}`}>
+                      {orderStatusLabels[order.displayStatus]}
+                    </span>
+                  </header>
+
+                  {(order.seller_orders || []).map((sellerOrder) => (
+                    <section className="order-seller-group" key={sellerOrder.id}>
+                      <div className="order-seller-name">
+                        <span>{sellerOrder.shop?.name || sellerOrder.shop_name || 'Toko SiToko.id'}</span>
+                        <small>{sellerOrder.seller_order_number}</small>
+                      </div>
+                      {(sellerOrder.items || []).map((item) => (
+                        <div className="order-item" key={item.id}>
+                          <span className="order-item-icon">
+                            {item.listing_type === 'service' ? <PackageCheck size={18} /> : <Box size={18} />}
+                          </span>
+                          <div className="order-item-copy">
+                            <strong>{item.listing_title}</strong>
+                            <span>{item.quantity} barang · {formatPrice(item.unit_price)}</span>
+                          </div>
+                          <strong className="order-item-subtotal">{formatPrice(item.subtotal)}</strong>
+                        </div>
+                      ))}
+                    </section>
+                  ))}
+
+                  <footer className="order-card-footer">
+                    <span>
+                      {order.payment_status === 'paid' ? 'Pembayaran berhasil' : 'Status pembayaran'}
+                      <small>
+                        {order.payment_status === 'paid'
+                          ? 'Lunas'
+                          : order.payment_status === 'pending'
+                            ? 'Menunggu'
+                            : order.payment_status === 'failed'
+                              ? 'Gagal'
+                              : 'Perlu diperiksa'}
+                      </small>
+                    </span>
+                    <div>
+                      <span>Total pesanan</span>
+                      <strong>{formatPrice(order.grand_total)}</strong>
+                    </div>
+                  </footer>
+
+                  {order.displayStatus === 'awaiting_payment' && (() => {
+                    const { canCancel, expired, paymentUrl } = getPaymentActions(order)
+
+                    if (!canCancel) return null
+
+                    return (
+                      <div className="order-payment-actions">
+                        <div className="order-payment-note" role="status">
+                          {expired
+                            ? 'Tautan pembayaran sudah kedaluwarsa. Pesanan masih dapat dibatalkan.'
+                            : !paymentUrl
+                              ? 'Tautan pembayaran belum tersedia. Muat ulang atau hubungi bantuan.' 
+                              : 'Selesaikan pembayaran sebelum tautan kedaluwarsa.'}
+                        </div>
+                        <div className="order-payment-buttons">
+                          {paymentUrl && (
+                            <button
+                              type="button"
+                              className="order-pay-button"
+                              onClick={() => window.location.assign(paymentUrl)}
+                            >
+                              <CreditCard size={16} /> Lanjut pembayaran
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="order-cancel-button"
+                            onClick={() => cancelOrder(order)}
+                            disabled={cancellingOrderId === order.id}
+                          >
+                            {cancellingOrderId === order.id
+                              ? <LoaderCircle className="orders-spinner" size={16} />
+                              : <Ban size={16} />}
+                            {cancellingOrderId === order.id ? 'Membatalkan...' : 'Batalkan pesanan'}
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })()}
+                </article>
+              ))}
+            </div>
+          )}
+
+          {!loading && !error && pagination.last_page > 1 && (
+            <nav className="orders-pagination" aria-label="Halaman daftar pesanan">
+              <span>
+                Menampilkan {(pagination.current_page - 1) * pagination.per_page + 1}–
+                {Math.min(pagination.current_page * pagination.per_page, pagination.total)}
+                {' '}dari {pagination.total} pesanan
+              </span>
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setPage((current) => Math.max(1, current - 1))}
+                  disabled={pagination.current_page <= 1}
+                >
+                  Sebelumnya
+                </button>
+                <strong>{pagination.current_page} / {pagination.last_page}</strong>
+                <button
+                  type="button"
+                  onClick={() => setPage((current) => Math.min(pagination.last_page, current + 1))}
+                  disabled={pagination.current_page >= pagination.last_page}
+                >
+                  Berikutnya
+                </button>
+              </div>
+            </nav>
+          )}
+        </section>
+      </div>
+    </main>
+  )
+}

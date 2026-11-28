@@ -1,0 +1,1807 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Category;
+use App\Models\PaymentGatewayConfig;
+use App\Models\PlatformCommission;
+use App\Models\Review;
+use App\Models\SellerOrder;
+use App\Models\SellerWallet;
+use App\Models\Shop;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+class MarketplaceFeatureTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function enableMidtrans(): void
+    {
+        PaymentGatewayConfig::query()->create([
+            'provider' => 'midtrans',
+            'display_name' => 'Midtrans',
+            'environment' => 'sandbox',
+            'is_active' => true,
+            'credentials' => [
+                'server_key' => 'sandbox-server-key',
+                'iris_creator_key' => 'sandbox-iris-creator',
+                'iris_approver_key' => 'sandbox-iris-approver',
+            ],
+            'payment_methods' => ['snap'],
+        ]);
+    }
+
+    private function activeSeller(): array
+    {
+        $user = User::factory()->create([
+            'role' => 'member',
+            'status' => 'active',
+        ]);
+        $user->profile()->create([
+            'phone' => '+628123456789',
+            'phone_verified_at' => now(),
+        ]);
+
+        $shop = $user->shop()->create([
+            'name' => 'Toko Test',
+            'slug' => 'toko-test',
+            'description' => 'Toko untuk pengujian',
+            'status' => 'active',
+            'province' => 'JAWA BARAT',
+            'city' => 'KOTA SERANG',
+            'district' => 'SERANG',
+            'subdistrict' => 'CIPARE',
+            'postal_code' => '42111',
+            'address_line' => 'Jl. Test No. 1',
+        ]);
+
+        $category = Category::create([
+            'name' => 'Elektronik',
+            'slug' => 'electronics',
+            'type' => 'product',
+            'is_active' => true,
+            'sort_order' => 1,
+        ]);
+
+        return [$user, $shop, $category];
+    }
+
+    private function sellerOrderFor(User $buyer, Shop $shop, string $status = 'completed'): int
+    {
+        $now = now();
+        $suffix = Str::upper(Str::random(12));
+        $orderId = DB::table('orders')->insertGetId([
+            'user_id' => $buyer->id,
+            'order_number' => 'ORDER-'.$suffix,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        return DB::table('seller_orders')->insertGetId([
+            'order_id' => $orderId,
+            'shop_id' => $shop->id,
+            'seller_user_id' => $shop->user_id,
+            'seller_order_number' => 'SELLER-'.$suffix,
+            'shop_name' => $shop->name,
+            'status' => $status,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+    }
+
+    public function test_seller_can_create_listing_and_public_catalog_shows_it(): void
+    {
+        [$user, $shop, $category] = $this->activeSeller();
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/seller/listings', [
+                'title' => 'Laptop Bekas',
+                'description' => 'Laptop dalam kondisi baik',
+                'category_id' => $category->id,
+                'type' => 'product',
+                'price' => 3500000,
+                'status' => 'active',
+                'condition' => 'good',
+                'brand' => 'Acer',
+                'stock' => 3,
+                'weight_grams' => 1500,
+            ])
+            ->assertCreated()
+            ->assertJsonPath('listing.title', 'Laptop Bekas');
+
+        $this->getJson('/api/catalog/listings')
+            ->assertOk()
+            ->assertJsonFragment(['title' => 'Laptop Bekas']);
+    }
+
+    public function test_checkout_charges_products_in_full_and_services_by_seller_dp_percentage(): void
+    {
+        $this->enableMidtrans();
+        Http::fake([
+            'https://app.sandbox.midtrans.com/snap/v1/transactions' => Http::response([
+                'token' => 'sandbox-token',
+                'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v2/vtweb/sandbox-token',
+            ], 201),
+        ]);
+        [$seller, $shop, $category] = $this->activeSeller();
+
+        $product = $shop->listings()->create([
+            'category_id' => $category->id,
+            'type' => 'product',
+            'title' => 'Produk checkout',
+            'slug' => 'produk-checkout',
+            'description' => 'Produk yang dibayar penuh.',
+            'price' => 100000,
+            'status' => 'active',
+        ]);
+        $product->productDetail()->create([
+            'condition' => 'good',
+            'stock' => 2,
+        ]);
+
+        $service = $shop->listings()->create([
+            'category_id' => $category->id,
+            'type' => 'service',
+            'title' => 'Layanan checkout',
+            'slug' => 'layanan-checkout',
+            'description' => 'Layanan dengan DP 25 persen.',
+            'price' => 200000,
+            'status' => 'active',
+        ]);
+        $service->serviceDetail()->create(['dp_percentage' => 25]);
+
+        $buyer = User::factory()->create(['role' => 'member', 'status' => 'active']);
+        $address = $buyer->addresses()->create([
+            'label' => 'Rumah',
+            'recipient_name' => 'Pembeli Test',
+            'phone' => '+628111111111',
+            'province' => 'JAWA BARAT',
+            'city' => 'KOTA SERANG',
+            'district' => 'SERANG',
+            'subdistrict' => 'CIPARE',
+            'postal_code' => '42111',
+            'address_line' => 'Jl. Pembeli No. 1',
+            'is_default' => true,
+        ]);
+
+        $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/cart/items', ['listing_id' => $product->id])
+            ->assertOk();
+        $cart = $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/cart/items', ['listing_id' => $service->id])
+            ->assertOk()
+            ->assertJsonPath('items.1.listing.type', 'service')
+            ->assertJsonPath('items.1.listing.service_detail.dp_percentage', '25.00');
+
+        $checkout = $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/orders/checkout', ['address_id' => $address->id])
+            ->assertCreated()
+            ->assertJsonPath('order.grand_total', '300000.00')
+            ->assertJsonPath('order.payments.0.amount', '150000.00');
+
+        Http::assertSent(fn ($request) => $request->url() === 'https://app.sandbox.midtrans.com/snap/v1/transactions'
+            && $request['transaction_details']['gross_amount'] === 150000);
+        $this->assertSame(0, $buyer->cart->items()->count());
+    }
+
+    public function test_public_catalog_search_finds_active_shops_and_hides_suspended_or_pending_shops(): void
+    {
+        [, $shop] = $this->activeSeller();
+
+        $pendingSeller = User::factory()->create([
+            'role' => 'member',
+            'status' => 'active',
+        ]);
+        $pendingSeller->shop()->create([
+            'name' => 'Toko Test Pending',
+            'slug' => 'toko-test-pending',
+            'status' => 'pending',
+        ]);
+
+        $suspendedSeller = User::factory()->create([
+            'role' => 'member',
+            'status' => 'active',
+        ]);
+        $suspendedShop = $suspendedSeller->shop()->create([
+            'name' => 'Toko Test Suspended',
+            'slug' => 'toko-test-suspended',
+            'status' => 'active',
+        ]);
+        $suspendedShop->forceFill(['suspended_at' => now()])->save();
+
+        $this->getJson('/api/catalog/shops?search=Test')
+            ->assertOk()
+            ->assertJsonCount(1, 'shops')
+            ->assertJsonPath('shops.0.id', $shop->id)
+            ->assertJsonPath('shops.0.name', 'Toko Test')
+            ->assertJsonPath('shops.0.active_listings_count', 0);
+    }
+
+    public function test_public_catalog_can_filter_active_listings_by_shop(): void
+    {
+        [, $shop, $category] = $this->activeSeller();
+        $listing = $shop->listings()->create([
+            'category_id' => $category->id,
+            'type' => 'product',
+            'title' => 'Laptop Toko',
+            'slug' => 'laptop-toko',
+            'description' => 'Laptop untuk pengujian',
+            'price' => 3500000,
+            'status' => 'active',
+        ]);
+        $listing->productDetail()->create([
+            'condition' => 'good',
+            'stock' => 2,
+            'weight_grams' => 500,
+        ]);
+
+        $this->getJson('/api/catalog/listings?shop_id='.$shop->id)
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $listing->id);
+    }
+
+    public function test_public_catalog_can_sort_available_listings_by_completed_sales(): void
+    {
+        [$seller, $shop, $category] = $this->activeSeller();
+        $popularListing = $shop->listings()->create([
+            'category_id' => $category->id,
+            'type' => 'product',
+            'title' => 'Produk Terlaris',
+            'slug' => 'produk-terlaris',
+            'description' => 'Produk dengan pesanan selesai terbanyak',
+            'price' => 100000,
+            'status' => 'active',
+        ]);
+        $popularListing->productDetail()->create([
+            'condition' => 'good',
+            'stock' => 5,
+            'weight_grams' => 500,
+        ]);
+
+        $availableListing = $shop->listings()->create([
+            'category_id' => $category->id,
+            'type' => 'product',
+            'title' => 'Produk Tersedia',
+            'slug' => 'produk-tersedia',
+            'description' => 'Produk dengan stok tersedia',
+            'price' => 200000,
+            'status' => 'active',
+        ]);
+        $availableListing->productDetail()->create([
+            'condition' => 'good',
+            'stock' => 2,
+            'weight_grams' => 500,
+        ]);
+
+        $unavailableListing = $shop->listings()->create([
+            'category_id' => $category->id,
+            'type' => 'product',
+            'title' => 'Produk Habis',
+            'slug' => 'produk-habis',
+            'description' => 'Produk yang stoknya habis',
+            'price' => 300000,
+            'status' => 'active',
+        ]);
+        $unavailableListing->productDetail()->create([
+            'condition' => 'good',
+            'stock' => 0,
+            'weight_grams' => 500,
+        ]);
+
+        $buyer = User::factory()->create([
+            'role' => 'member',
+            'status' => 'active',
+        ]);
+        $now = now();
+        $orderId = DB::table('orders')->insertGetId([
+            'user_id' => $buyer->id,
+            'order_number' => 'ORDER-POPULAR-TEST',
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        $sellerOrderId = DB::table('seller_orders')->insertGetId([
+            'order_id' => $orderId,
+            'shop_id' => $shop->id,
+            'seller_user_id' => $seller->id,
+            'seller_order_number' => 'SELLER-POPULAR-TEST',
+            'shop_name' => $shop->name,
+            'status' => 'completed',
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        DB::table('order_items')->insert([
+            'seller_order_id' => $sellerOrderId,
+            'listing_id' => $popularListing->id,
+            'listing_type' => 'product',
+            'listing_title' => $popularListing->title,
+            'quantity' => 4,
+            'unit_price' => $popularListing->price,
+            'subtotal' => 400000,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        $this->getJson('/api/catalog/listings?sort=popular')
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $popularListing->id)
+            ->assertJsonPath('data.0.sold_quantity', 4)
+            ->assertJsonMissing(['title' => 'Produk Habis']);
+    }
+
+    public function test_listing_detail_includes_public_shop_info_reviews_and_recommendations(): void
+    {
+        [, $shop, $category] = $this->activeSeller();
+        $shop->forceFill(['public_contact' => '@tokotest'])->save();
+
+        $createListing = function (Shop $listingShop, string $title, string $slug) use ($category) {
+            $listing = $listingShop->listings()->create([
+                'category_id' => $category->id,
+                'type' => 'product',
+                'title' => $title,
+                'slug' => $slug,
+                'description' => 'Produk untuk pengujian detail toko',
+                'price' => 100000,
+                'status' => 'active',
+            ]);
+            $listing->productDetail()->create([
+                'condition' => 'good',
+                'stock' => 5,
+                'weight_grams' => 500,
+            ]);
+
+            return $listing;
+        };
+
+        $listing = $createListing($shop, 'Produk Detail', 'produk-detail');
+        $sameShopListing = $createListing($shop, 'Produk Serupa Toko Sama', 'produk-serupa-toko-sama');
+
+        $otherSeller = User::factory()->create([
+            'role' => 'member',
+            'status' => 'active',
+        ]);
+        $otherShop = $otherSeller->shop()->create([
+            'name' => 'Toko Rekomendasi',
+            'slug' => 'toko-rekomendasi',
+            'description' => 'Toko aktif lain',
+            'status' => 'active',
+        ]);
+        $otherShopListing = $createListing($otherShop, 'Produk Serupa Toko Lain', 'produk-serupa-toko-lain');
+
+        $reviewer = User::factory()->create([
+            'role' => 'member',
+            'status' => 'active',
+        ]);
+        Review::query()->create([
+            'seller_order_id' => $this->sellerOrderFor($reviewer, $shop),
+            'reviewer_user_id' => $reviewer->id,
+            'shop_id' => $shop->id,
+            'listing_id' => null,
+            'rating' => 4,
+            'comment' => 'Pengiriman cepat.',
+            'status' => 'published',
+        ]);
+
+        $hiddenReviewer = User::factory()->create([
+            'role' => 'member',
+            'status' => 'active',
+        ]);
+        Review::query()->create([
+            'seller_order_id' => $this->sellerOrderFor($hiddenReviewer, $shop),
+            'reviewer_user_id' => $hiddenReviewer->id,
+            'shop_id' => $shop->id,
+            'listing_id' => null,
+            'rating' => 1,
+            'comment' => 'Ulasan yang disembunyikan.',
+            'status' => 'hidden',
+        ]);
+
+        $listing->images()->createMany([
+            [
+                'image_path' => 'listings/second.jpg',
+                'alt_text' => 'Gambar kedua',
+                'sort_order' => 2,
+                'is_primary' => false,
+            ],
+            [
+                'image_path' => 'listings/first.jpg',
+                'alt_text' => 'Gambar utama',
+                'sort_order' => 1,
+                'is_primary' => true,
+            ],
+        ]);
+
+        $this->getJson('/api/catalog/listings/'.$listing->slug)
+            ->assertOk()
+            ->assertJsonPath('listing.shop.public_contact', '@tokotest')
+            ->assertJsonCount(2, 'listing.images')
+            ->assertJsonPath('listing.images.0.image_path', 'listings/first.jpg')
+            ->assertJsonPath('shop_rating.average', 4)
+            ->assertJsonPath('shop_rating.count', 1)
+            ->assertJsonCount(1, 'shop_reviews')
+            ->assertJsonPath('shop_reviews.0.comment', 'Pengiriman cepat.')
+            ->assertJsonPath('recommendations.same_shop.0.id', $sameShopListing->id)
+            ->assertJsonPath('recommendations.other_shops.0.id', $otherShopListing->id)
+            ->assertJsonMissing(['phone' => '+628123456789'])
+            ->assertJsonMissing(['comment' => 'Ulasan yang disembunyikan.']);
+    }
+
+    public function test_only_a_buyer_with_a_completed_order_can_review_a_shop_once(): void
+    {
+        [, $shop] = $this->activeSeller();
+        $buyer = User::factory()->create([
+            'role' => 'member',
+            'status' => 'active',
+        ]);
+        $sellerOrderId = $this->sellerOrderFor($buyer, $shop, 'pending');
+        $eligibilityUrl = '/api/catalog/shops/'.$shop->id.'/review-eligibility';
+        $reviewUrl = '/api/catalog/shops/'.$shop->id.'/reviews';
+
+        $this->actingAs($buyer, 'sanctum')
+            ->getJson($eligibilityUrl)
+            ->assertOk()
+            ->assertJsonPath('can_review', false);
+
+        DB::table('seller_orders')->where('id', $sellerOrderId)->update(['status' => 'completed']);
+
+        $this->actingAs($buyer, 'sanctum')
+            ->getJson($eligibilityUrl)
+            ->assertOk()
+            ->assertJsonPath('can_review', true)
+            ->assertJsonPath('seller_order_id', $sellerOrderId);
+
+        $this->actingAs($buyer, 'sanctum')
+            ->postJson($reviewUrl, [
+                'seller_order_id' => $sellerOrderId,
+                'rating' => 5,
+                'comment' => 'Toko ramah dan responsif.',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('review.rating', 5)
+            ->assertJsonPath('review.comment', 'Toko ramah dan responsif.');
+
+        $this->actingAs($buyer, 'sanctum')
+            ->getJson($eligibilityUrl)
+            ->assertOk()
+            ->assertJsonPath('can_review', false)
+            ->assertJsonPath('already_reviewed', true);
+
+        $this->actingAs($buyer, 'sanctum')
+            ->postJson($reviewUrl, [
+                'seller_order_id' => $sellerOrderId,
+                'rating' => 5,
+            ])
+            ->assertConflict();
+    }
+
+    public function test_seller_can_set_and_clear_public_shop_contact(): void
+    {
+        [$seller, $shop, $category] = $this->activeSeller();
+        $url = '/api/seller/shop/public-contact';
+
+        $this->actingAs($seller, 'sanctum')
+            ->putJson($url, ['public_contact' => '  @tokoku  '])
+            ->assertOk()
+            ->assertJsonPath('public_contact', '@tokoku');
+
+        $this->assertSame('@tokoku', $shop->fresh()->public_contact);
+
+        $this->actingAs($seller, 'sanctum')
+            ->putJson($url, ['public_contact' => ''])
+            ->assertOk()
+            ->assertJsonPath('public_contact', null);
+
+        $this->assertNull($shop->fresh()->public_contact);
+    }
+
+    public function test_seller_can_use_supported_ewallets_and_must_provide_a_phone_number(): void
+    {
+        [$seller, $shop] = $this->activeSeller();
+        $url = '/api/seller/shop/payout-account';
+
+        $this->actingAs($seller, 'sanctum')
+            ->putJson($url, [
+                'bank_code' => 'gopay',
+                'account_holder' => 'Pemilik GoPay',
+                'account_number' => '081234567890',
+            ])
+            ->assertOk()
+            ->assertJsonPath('payout_account.bank_code', 'gopay')
+            ->assertJsonPath('payout_account.masked_account_number', '********7890');
+
+        $this->actingAs($seller, 'sanctum')
+            ->putJson($url, [
+                'bank_code' => 'ovo',
+                'account_holder' => 'Pemilik OVO',
+                'account_number' => '6281234567890',
+            ])
+            ->assertOk()
+            ->assertJsonPath('payout_account.bank_code', 'ovo')
+            ->assertJsonPath('payout_account.masked_account_number', '*********7890');
+
+        $this->actingAs($seller, 'sanctum')
+            ->putJson($url, [
+                'bank_code' => 'ovo',
+                'account_holder' => 'Pemilik OVO',
+                'account_number' => '1234567890',
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('account_number');
+
+        $this->assertSame('6281234567890', $shop->payoutAccount->fresh()->account_number);
+    }
+
+    public function test_seller_can_update_shop_details_and_replace_or_remove_logo(): void
+    {
+        Storage::fake('public');
+        [$seller, $shop] = $this->activeSeller();
+        $previousLogo = 'shops/logos/previous.png';
+        Storage::disk('public')->put($previousLogo, 'previous logo');
+        $shop->forceFill(['logo' => $previousLogo])->save();
+
+        $details = [
+            'name' => 'Toko Diperbarui',
+            'description' => 'Cerita usaha yang baru.',
+            'province' => 'BANTEN',
+            'city' => 'KOTA SERANG',
+            'district' => 'SERANG BARU',
+            'subdistrict' => 'CIPARE',
+            'postal_code' => '42112',
+            'address_line' => 'Jl. Usaha No. 8',
+        ];
+
+        $response = $this->actingAs($seller, 'sanctum')
+            ->put('/api/seller/shop/details', [
+                ...$details,
+                'logo' => UploadedFile::fake()->createWithContent(
+                    'shop-logo.png',
+                    base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/r9sAAAAASUVORK5CYII='),
+                ),
+            ])
+            ->assertOk()
+            ->assertJsonPath('shop.name', 'Toko Diperbarui')
+            ->assertJsonPath('shop.province', 'BANTEN')
+            ->assertJsonPath('shop.address_line', 'Jl. Usaha No. 8');
+
+        $newLogo = $response->json('shop.logo');
+        $this->assertNotEmpty($newLogo);
+        $this->assertDatabaseHas('shops', [
+            'id' => $shop->id,
+            'name' => 'Toko Diperbarui',
+            'city' => 'KOTA SERANG',
+            'postal_code' => '42112',
+        ]);
+        Storage::disk('public')->assertExists($newLogo);
+        Storage::disk('public')->assertMissing($previousLogo);
+
+        $this->actingAs($seller, 'sanctum')
+            ->putJson('/api/seller/shop/details', [
+                ...$details,
+                'remove_logo' => true,
+            ])
+            ->assertOk()
+            ->assertJsonPath('shop.logo', null);
+
+        Storage::disk('public')->assertMissing($newLogo);
+    }
+
+    public function test_shop_owner_cannot_review_their_own_shop(): void
+    {
+        [$seller, $shop] = $this->activeSeller();
+        $sellerOrderId = $this->sellerOrderFor($seller, $shop);
+
+        $this->actingAs($seller, 'sanctum')
+            ->getJson('/api/catalog/shops/'.$shop->id.'/review-eligibility')
+            ->assertOk()
+            ->assertJsonPath('can_review', false);
+
+        $this->actingAs($seller, 'sanctum')
+            ->postJson('/api/catalog/shops/'.$shop->id.'/reviews', [
+                'seller_order_id' => $sellerOrderId,
+                'rating' => 5,
+            ])
+            ->assertUnprocessable();
+    }
+
+    public function test_fashion_variant_stock_is_tracked_per_size_and_color_through_cart_and_checkout(): void
+    {
+        $this->enableMidtrans();
+        Http::fake([
+            'https://app.sandbox.midtrans.com/snap/v1/transactions' => Http::response([
+                'token' => 'sandbox-token',
+                'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v2/vtweb/sandbox-token',
+            ], 201),
+        ]);
+        [$seller, $shop, $electronics] = $this->activeSeller();
+        $fashion = Category::query()->create([
+            'name' => 'Fashion',
+            'slug' => 'fashion',
+            'type' => 'product',
+            'is_active' => true,
+            'sort_order' => 20,
+        ]);
+
+        $this->actingAs($seller, 'sanctum')
+            ->postJson('/api/seller/listings', [
+                'title' => 'Kaos Varian',
+                'description' => 'Kaos dengan pilihan ukuran dan warna.',
+                'category_id' => $fashion->id,
+                'type' => 'product',
+                'price' => 50000,
+                'status' => 'active',
+                'condition' => 'new',
+                'stock' => 10,
+                'variant_options' => [
+                    'size' => ['S', 'M'],
+                    'color' => ['Hitam', 'Putih'],
+                ],
+                'variants' => [
+                    ['size' => 'S', 'color' => 'Hitam', 'stock' => 2],
+                    ['size' => 'S', 'color' => 'Putih', 'stock' => 3],
+                    ['size' => 'M', 'color' => 'Hitam', 'stock' => 4],
+                    ['size' => 'M', 'color' => 'Putih', 'stock' => 1],
+                ],
+            ])
+            ->assertCreated()
+            ->assertJsonPath('listing.product_detail.stock', 10)
+            ->assertJsonCount(4, 'listing.variants');
+
+        $listing = Shop::query()->findOrFail($shop->id)->listings()->where('title', 'Kaos Varian')->firstOrFail();
+        $sizeSBlack = $listing->variants()->where('attributes->size', 'S')->where('attributes->color', 'Hitam')->firstOrFail();
+        $sizeMWhite = $listing->variants()->where('attributes->size', 'M')->where('attributes->color', 'Putih')->firstOrFail();
+
+        $buyer = User::factory()->create(['role' => 'member', 'status' => 'active']);
+        $address = $buyer->addresses()->create([
+            'label' => 'Rumah',
+            'recipient_name' => 'Pembeli Test',
+            'phone' => '+628111111111',
+            'province' => 'JAWA BARAT',
+            'city' => 'KOTA SERANG',
+            'district' => 'SERANG',
+            'subdistrict' => 'CIPARE',
+            'postal_code' => '42111',
+            'address_line' => 'Jl. Pembeli No. 1',
+            'is_default' => true,
+        ]);
+
+        $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/cart/items', ['listing_id' => $listing->id])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('variant_id');
+
+        $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/cart/items', [
+                'listing_id' => $listing->id,
+                'variant_id' => $sizeSBlack->id,
+            ])
+            ->assertOk()
+            ->assertJsonCount(1, 'items');
+        $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/cart/items', [
+                'listing_id' => $listing->id,
+                'variant_id' => $sizeMWhite->id,
+            ])
+            ->assertOk()
+            ->assertJsonCount(2, 'items');
+        $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/cart/items', [
+                'listing_id' => $listing->id,
+                'variant_id' => $sizeMWhite->id,
+                'quantity' => 2,
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('quantity');
+
+        $checkout = $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/orders/checkout', ['address_id' => $address->id])
+            ->assertCreated()
+            ->assertJsonPath('order.seller_orders.0.items.0.attributes.size', 'S')
+            ->assertJsonPath('order.seller_orders.0.items.0.attributes.color', 'Hitam');
+
+        $this->assertSame(1, $sizeSBlack->fresh()->stock);
+        $this->assertSame(0, $sizeMWhite->fresh()->stock);
+        $this->assertSame(8, $listing->fresh()->productDetail->stock);
+        $this->assertSame(0, $buyer->cart->items()->count());
+        $this->assertSame('https://app.sandbox.midtrans.com/snap/v2/vtweb/sandbox-token', $checkout->json('payment_url'));
+
+        $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/orders/checkout', [
+                'address_id' => $address->id,
+                'listing_id' => $listing->id,
+                'quantity' => 1,
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('variant_id');
+
+        $directCheckout = $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/orders/checkout', [
+                'address_id' => $address->id,
+                'listing_id' => $listing->id,
+                'variant_id' => $sizeSBlack->id,
+                'quantity' => 1,
+            ])
+            ->assertCreated()
+            ->assertJsonPath('order.seller_orders.0.items.0.attributes.size', 'S')
+            ->assertJsonPath('order.seller_orders.0.items.0.attributes.color', 'Hitam');
+        $this->assertSame(0, $sizeSBlack->fresh()->stock);
+        $this->assertSame(7, $listing->fresh()->productDetail->stock);
+
+        $expiryPayload = [
+            'order_id' => $directCheckout->json('order.order_number'),
+            'transaction_id' => 'MIDTRANS-VARIANT-EXPIRY-1',
+            'transaction_status' => 'expire',
+            'status_code' => '200',
+            'gross_amount' => '50000.00',
+        ];
+        $expiryPayload['signature_key'] = hash(
+            'sha512',
+            $expiryPayload['order_id'].$expiryPayload['status_code'].$expiryPayload['gross_amount'].'sandbox-server-key'
+        );
+        $this->postJson('/api/payments/midtrans/notification', $expiryPayload)->assertOk();
+        $expiryPayload['transaction_id'] = 'MIDTRANS-VARIANT-EXPIRY-2';
+        $expiryPayload['signature_key'] = hash(
+            'sha512',
+            $expiryPayload['order_id'].$expiryPayload['status_code'].$expiryPayload['gross_amount'].'sandbox-server-key'
+        );
+        $this->postJson('/api/payments/midtrans/notification', $expiryPayload)->assertOk();
+        $this->assertSame(1, $sizeSBlack->fresh()->stock);
+        $this->assertSame(8, $listing->fresh()->productDetail->stock);
+
+        $this->actingAs($seller, 'sanctum')
+            ->postJson('/api/seller/listings', [
+                'title' => 'Elektronik tanpa merek',
+                'description' => 'Produk elektronik.',
+                'category_id' => $electronics->id,
+                'type' => 'product',
+                'price' => 10000,
+                'condition' => 'new',
+                'stock' => 1,
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('brand');
+
+        $this->actingAs($seller, 'sanctum')
+            ->postJson('/api/seller/listings', [
+                'title' => 'Elektronik bermerek',
+                'description' => 'Produk elektronik.',
+                'category_id' => $electronics->id,
+                'type' => 'product',
+                'price' => 10000,
+                'condition' => 'new',
+                'brand' => 'Contoh Brand',
+                'stock' => 1,
+            ])
+            ->assertCreated()
+            ->assertJsonPath('listing.product_detail.brand', 'Contoh Brand');
+    }
+
+    public function test_cart_and_checkout_work_with_real_stock_and_address(): void
+    {
+        $this->enableMidtrans();
+        Http::fake([
+            'https://app.sandbox.midtrans.com/snap/v1/transactions' => Http::response([
+                'token' => 'sandbox-token',
+                'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v2/vtweb/sandbox-token',
+            ], 201),
+        ]);
+        [$seller, $shop, $category] = $this->activeSeller();
+
+        $listing = $shop->listings()->create([
+            'category_id' => $category->id,
+            'type' => 'product',
+            'title' => 'Headphone',
+            'slug' => 'headphone',
+            'description' => 'Headphone bekas berkualitas',
+            'price' => 250000,
+            'status' => 'active',
+        ]);
+        $listing->productDetail()->create([
+            'condition' => 'like_new',
+            'stock' => 5,
+            'weight_grams' => 300,
+        ]);
+
+        $buyer = User::factory()->create([
+            'role' => 'member',
+            'status' => 'active',
+        ]);
+        $buyer->profile()->create([
+            'phone' => '+628111111111',
+            'phone_verified_at' => now(),
+        ]);
+
+        $address = $buyer->addresses()->create([
+            'label' => 'Rumah',
+            'recipient_name' => 'Pembeli Test',
+            'phone' => '+628111111111',
+            'province' => 'JAWA BARAT',
+            'city' => 'KOTA SERANG',
+            'district' => 'SERANG',
+            'subdistrict' => 'CIPARE',
+            'postal_code' => '42111',
+            'address_line' => 'Jl. Pembeli No. 1',
+            'is_default' => true,
+        ]);
+
+        $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/cart/items', [
+                'listing_id' => $listing->id,
+                'quantity' => 2,
+            ])
+            ->assertOk()
+            ->assertJsonPath('count', 2);
+
+        $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/orders/checkout', [
+                'address_id' => $address->id,
+                'payment_method' => 'manual',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('order.status', 'pending');
+
+        $this->assertSame(3, $listing->fresh()->productDetail->stock);
+        $this->assertDatabaseCount('orders', 1);
+        $this->assertDatabaseCount('seller_orders', 1);
+    }
+
+    public function test_buy_now_checks_out_only_the_selected_listing_and_keeps_cart_items(): void
+    {
+        $this->enableMidtrans();
+        Http::fake([
+            'https://app.sandbox.midtrans.com/snap/v1/transactions' => Http::response([
+                'token' => 'sandbox-token',
+                'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v2/vtweb/sandbox-token',
+            ], 201),
+        ]);
+        [, $shop, $category] = $this->activeSeller();
+        $createListing = function (string $title, string $slug) use ($shop, $category) {
+            $listing = $shop->listings()->create([
+                'category_id' => $category->id,
+                'type' => 'product',
+                'title' => $title,
+                'slug' => $slug,
+                'description' => 'Listing untuk checkout langsung.',
+                'price' => 100000,
+                'status' => 'active',
+            ]);
+            $listing->productDetail()->create([
+                'condition' => 'good',
+                'stock' => 5,
+                'weight_grams' => 500,
+            ]);
+
+            return $listing;
+        };
+        $buyNowListing = $createListing('Checkout Langsung', 'checkout-langsung');
+        $cartListing = $createListing('Tetap di Keranjang', 'tetap-di-keranjang');
+
+        $buyer = User::factory()->create(['role' => 'member', 'status' => 'active']);
+        $address = $buyer->addresses()->create([
+            'label' => 'Rumah',
+            'recipient_name' => 'Pembeli Test',
+            'phone' => '+628111111111',
+            'province' => 'JAWA BARAT',
+            'city' => 'KOTA SERANG',
+            'district' => 'SERANG',
+            'subdistrict' => 'CIPARE',
+            'postal_code' => '42111',
+            'address_line' => 'Jl. Pembeli No. 1',
+            'is_default' => true,
+        ]);
+
+        $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/cart/items', ['listing_id' => $cartListing->id])
+            ->assertOk();
+
+        $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/orders/checkout', [
+                'address_id' => $address->id,
+                'listing_id' => $buyNowListing->id,
+                'quantity' => 2,
+            ])
+            ->assertCreated()
+            ->assertJsonPath('order.seller_orders.0.items.0.listing_id', $buyNowListing->id)
+            ->assertJsonPath('order.seller_orders.0.items.0.quantity', 2)
+            ->assertJsonPath('payment_url', 'https://app.sandbox.midtrans.com/snap/v2/vtweb/sandbox-token');
+
+        $this->assertSame(3, $buyNowListing->fresh()->productDetail->stock);
+        $this->assertSame(5, $cartListing->fresh()->productDetail->stock);
+        $this->assertDatabaseCount('cart_items', 1);
+        $this->assertDatabaseHas('cart_items', ['listing_id' => $cartListing->id]);
+    }
+
+    public function test_midtrans_notification_only_credits_completed_paid_orders_once(): void
+    {
+        $this->enableMidtrans();
+        [$seller, $shop] = $this->activeSeller();
+        $buyer = User::factory()->create(['role' => 'member', 'status' => 'active']);
+        $order = $buyer->orders()->create([
+            'order_number' => 'ORD-PAID-TEST',
+            'grand_total' => 100000,
+            'payment_status' => 'pending',
+            'status' => 'pending',
+        ]);
+        $sellerOrder = SellerOrder::query()->create([
+            'order_id' => $order->id,
+            'shop_id' => $shop->id,
+            'seller_user_id' => $seller->id,
+            'seller_order_number' => 'SO-PAID-TEST',
+            'shop_name' => $shop->name,
+            'subtotal' => 100000,
+            'total_amount' => 100000,
+            'status' => 'completed',
+        ]);
+        PlatformCommission::query()->create([
+            'seller_order_id' => $sellerOrder->id,
+            'commission_rate' => 5,
+            'commission_base' => 100000,
+            'commission_amount' => 5000,
+            'status' => 'pending',
+        ]);
+        $order->payments()->create([
+            'payment_number' => 'PAY-PAID-TEST',
+            'provider' => 'midtrans',
+            'provider_reference' => $order->order_number,
+            'amount' => 100000,
+            'currency' => 'IDR',
+            'status' => 'pending',
+        ]);
+        $payload = [
+            'order_id' => $order->order_number,
+            'transaction_id' => 'MIDTRANS-TRANSACTION-1',
+            'transaction_status' => 'settlement',
+            'status_code' => '200',
+            'gross_amount' => '100000.00',
+            'payment_type' => 'bank_transfer',
+        ];
+        $payload['signature_key'] = hash(
+            'sha512',
+            $payload['order_id'].$payload['status_code'].$payload['gross_amount'].'sandbox-server-key'
+        );
+
+        $this->postJson('/api/payments/midtrans/notification', $payload)->assertOk();
+        $this->postJson('/api/payments/midtrans/notification', $payload)->assertOk();
+
+        $this->assertSame('paid', $order->fresh()->payment_status);
+        $this->assertSame('paid', $order->payments()->firstOrFail()->status);
+        $this->assertSame(95000.0, (float) SellerWallet::query()->where('shop_id', $shop->id)->value('available_balance'));
+        $this->assertDatabaseCount('seller_ledger_entries', 1);
+        $this->assertDatabaseCount('payment_webhook_events', 1);
+
+        $admin = User::factory()->create(['role' => 'admin', 'status' => 'active']);
+        $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/admin/insights')
+            ->assertOk()
+            ->assertJsonStructure([
+                'top_listings',
+                'top_shops',
+                'seller_growth',
+                'wallets' => ['available_balance', 'pending_balance'],
+                'payouts',
+                'pending_refunds' => ['request_count', 'amount'],
+            ]);
+    }
+
+    public function test_late_midtrans_success_after_cancellation_creates_refund_instead_of_crediting_seller(): void
+    {
+        $this->enableMidtrans();
+        [$seller, $shop] = $this->activeSeller();
+        $buyer = User::factory()->create(['role' => 'member', 'status' => 'active']);
+        $order = $buyer->orders()->create([
+            'order_number' => 'ORD-LATE-PAID',
+            'grand_total' => 100000,
+            'payment_status' => 'pending',
+            'status' => 'pending',
+        ]);
+        $sellerOrder = SellerOrder::query()->create([
+            'order_id' => $order->id,
+            'shop_id' => $shop->id,
+            'seller_user_id' => $seller->id,
+            'seller_order_number' => 'SO-LATE-PAID',
+            'shop_name' => $shop->name,
+            'subtotal' => 100000,
+            'total_amount' => 100000,
+            'status' => 'pending',
+        ]);
+        $order->payments()->create([
+            'payment_number' => 'PAY-LATE-PAID',
+            'provider' => 'midtrans',
+            'provider_reference' => $order->order_number,
+            'amount' => 100000,
+            'currency' => 'IDR',
+            'status' => 'pending',
+        ]);
+        $basePayload = [
+            'order_id' => $order->order_number,
+            'transaction_id' => 'MIDTRANS-LATE-TRANSACTION',
+            'status_code' => '200',
+            'gross_amount' => '100000.00',
+            'payment_type' => 'bank_transfer',
+        ];
+        $failurePayload = $basePayload + ['transaction_status' => 'expire'];
+        $failurePayload['signature_key'] = hash(
+            'sha512',
+            $failurePayload['order_id'].$failurePayload['status_code'].$failurePayload['gross_amount'].'sandbox-server-key'
+        );
+        $successPayload = $basePayload + ['transaction_status' => 'settlement'];
+        $successPayload['signature_key'] = hash(
+            'sha512',
+            $successPayload['order_id'].$successPayload['status_code'].$successPayload['gross_amount'].'sandbox-server-key'
+        );
+
+        $this->postJson('/api/payments/midtrans/notification', $failurePayload)->assertOk();
+        $this->postJson('/api/payments/midtrans/notification', $successPayload)->assertOk();
+
+        $this->assertSame('cancelled', $sellerOrder->fresh()->status);
+        $this->assertSame('paid', $order->fresh()->payment_status);
+        $this->assertDatabaseHas('refunds', [
+            'order_id' => $order->id,
+            'payment_id' => $order->payments()->firstOrFail()->id,
+            'status' => 'pending',
+            'amount' => 100000,
+        ]);
+        $this->assertDatabaseMissing('seller_ledger_entries', [
+            'seller_order_id' => $sellerOrder->id,
+            'entry_type' => 'seller_order_settlement',
+        ]);
+    }
+
+    public function test_admin_can_create_approve_and_confirm_midtrans_ewallet_payout_without_exposing_account_number(): void
+    {
+        $this->enableMidtrans();
+        [$seller, $shop] = $this->activeSeller();
+        $accountNumber = '081234567890';
+        $shop->payoutAccount()->create([
+            'bank_code' => 'gopay',
+            'account_holder' => 'Pemilik Toko',
+            'account_number' => $accountNumber,
+        ]);
+        SellerWallet::query()->create([
+            'shop_id' => $shop->id,
+            'available_balance' => 100000,
+            'pending_balance' => 0,
+            'currency' => 'IDR',
+        ]);
+        $admin = User::factory()->create(['role' => 'admin', 'status' => 'active']);
+        Http::fake([
+            'https://app.sandbox.midtrans.com/iris/api/v1/payouts' => Http::response([
+                'payouts' => [['reference_no' => 'IRIS-TEST-REF']],
+            ], 201),
+            'https://app.sandbox.midtrans.com/iris/api/v1/payouts/approve' => Http::response([
+                'status' => 'ok',
+            ], 200),
+            'https://app.sandbox.midtrans.com/iris/api/v1/payouts/IRIS-TEST-REF' => Http::sequence()
+                ->push(['status' => 'queued'], 200)
+                ->push(['status' => 'completed'], 200),
+        ]);
+
+        $createResponse = $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/admin/payouts', [
+                'shop_id' => $shop->id,
+                'amount' => 50000,
+            ])
+            ->assertCreated()
+            ->assertJsonPath('withdrawal.status', 'awaiting_approval')
+            ->assertJsonPath('withdrawal.payout_account.masked_account_number', '********7890')
+            ->assertJsonMissing(['account_number' => $accountNumber]);
+        $withdrawalId = $createResponse->json('withdrawal.id');
+
+        Http::assertSent(fn ($request) => data_get(
+            $request->data(),
+            'payouts.0.beneficiary_bank'
+        ) === 'gopay' && data_get(
+            $request->data(),
+            'payouts.0.beneficiary_account'
+        ) === $accountNumber);
+
+        $this->assertSame(50000.0, (float) SellerWallet::query()->where('shop_id', $shop->id)->value('available_balance'));
+        $this->assertDatabaseHas('seller_payout_accounts', [
+            'shop_id' => $shop->id,
+        ]);
+        $this->assertStringNotContainsString(
+            $accountNumber,
+            $shop->payoutAccount->getRawOriginal('account_number')
+        );
+
+        $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/admin/payouts/'.$withdrawalId.'/refresh')
+            ->assertOk()
+            ->assertJsonPath('withdrawal.status', 'awaiting_approval');
+        $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/admin/payouts/'.$withdrawalId.'/approve', ['otp' => '123456'])
+            ->assertOk()
+            ->assertJsonPath('withdrawal.status', 'processing');
+        $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/admin/payouts/'.$withdrawalId.'/approve', ['otp' => '123456'])
+            ->assertConflict();
+        $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/admin/payouts/'.$withdrawalId.'/refresh')
+            ->assertOk()
+            ->assertJsonPath('withdrawal.status', 'paid');
+
+        $this->assertSame(50000.0, (float) SellerWallet::query()->where('shop_id', $shop->id)->value('available_balance'));
+    }
+
+    public function test_suspended_shop_items_cannot_be_added_to_cart_or_checked_out(): void
+    {
+        $this->enableMidtrans();
+        Http::fake([
+            'https://app.sandbox.midtrans.com/snap/v1/transactions' => Http::response([
+                'token' => 'sandbox-token',
+                'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v2/vtweb/sandbox-token',
+            ], 201),
+        ]);
+        [, $shop, $category] = $this->activeSeller();
+        $listing = $shop->listings()->create([
+            'category_id' => $category->id,
+            'type' => 'product',
+            'title' => 'Produk Toko',
+            'slug' => 'produk-toko',
+            'description' => 'Produk untuk uji penangguhan toko',
+            'price' => 100000,
+            'status' => 'active',
+        ]);
+        $listing->productDetail()->create([
+            'condition' => 'good',
+            'stock' => 5,
+            'weight_grams' => 500,
+        ]);
+
+        $buyer = User::factory()->create([
+            'role' => 'member',
+            'status' => 'active',
+        ]);
+        $buyer->profile()->create([
+            'phone' => '+628111111111',
+            'phone_verified_at' => now(),
+        ]);
+        $address = $buyer->addresses()->create([
+            'label' => 'Rumah',
+            'recipient_name' => 'Pembeli Test',
+            'phone' => '+628111111111',
+            'province' => 'JAWA BARAT',
+            'city' => 'KOTA SERANG',
+            'district' => 'SERANG',
+            'subdistrict' => 'CIPARE',
+            'postal_code' => '42111',
+            'address_line' => 'Jl. Pembeli No. 1',
+            'is_default' => true,
+        ]);
+
+        $cartResponse = $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/cart/items', ['listing_id' => $listing->id]);
+        $cartResponse->assertOk()->assertJsonPath('count', 1);
+        $cartItemId = $cartResponse->json('items.0.id');
+
+        $shop->forceFill(['suspended_at' => now()])->save();
+
+        $this->actingAs($buyer->fresh(), 'sanctum')
+            ->postJson('/api/cart/items', ['listing_id' => $listing->id])
+            ->assertUnprocessable();
+
+        $this->actingAs($buyer->fresh(), 'sanctum')
+            ->putJson('/api/cart/items/'.$cartItemId, ['quantity' => 2])
+            ->assertUnprocessable();
+
+        $this->actingAs($buyer->fresh(), 'sanctum')
+            ->postJson('/api/orders/checkout', [
+                'address_id' => $address->id,
+                'payment_method' => 'manual',
+            ])
+            ->assertUnprocessable();
+
+        $this->assertDatabaseCount('orders', 0);
+    }
+
+    public function test_suspended_shop_owner_cannot_update_listings_or_seller_orders(): void
+    {
+        [$seller, $shop, $category] = $this->activeSeller();
+        $listing = $shop->listings()->create([
+            'category_id' => $category->id,
+            'type' => 'product',
+            'title' => 'Listing Sebelum Suspensi',
+            'slug' => 'listing-sebelum-suspensi',
+            'description' => 'Listing untuk uji penangguhan toko',
+            'price' => 100000,
+            'status' => 'active',
+        ]);
+
+        $buyer = User::factory()->create([
+            'role' => 'member',
+            'status' => 'active',
+        ]);
+        $now = now();
+        $orderId = DB::table('orders')->insertGetId([
+            'user_id' => $buyer->id,
+            'order_number' => 'ORDER-SUSPENDED-TEST',
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        $sellerOrderId = DB::table('seller_orders')->insertGetId([
+            'order_id' => $orderId,
+            'shop_id' => $shop->id,
+            'seller_user_id' => $seller->id,
+            'seller_order_number' => 'SELLER-SUSPENDED-TEST',
+            'shop_name' => $shop->name,
+            'status' => 'pending',
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        $shop->forceFill(['suspended_at' => now()])->save();
+
+        $this->actingAs($seller->fresh(), 'sanctum')
+            ->putJson('/api/seller/listings/'.$listing->id, ['title' => 'Judul Dilarang'])
+            ->assertForbidden();
+
+        $this->actingAs($seller->fresh(), 'sanctum')
+            ->deleteJson('/api/seller/listings/'.$listing->id)
+            ->assertForbidden();
+
+        $this->actingAs($seller->fresh(), 'sanctum')
+            ->putJson('/api/seller/orders/'.$sellerOrderId.'/status', ['status' => 'processing'])
+            ->assertForbidden();
+
+        $this->assertDatabaseHas('listings', [
+            'id' => $listing->id,
+            'title' => 'Listing Sebelum Suspensi',
+        ]);
+        $this->assertDatabaseHas('seller_orders', [
+            'id' => $sellerOrderId,
+            'status' => 'pending',
+        ]);
+    }
+
+    public function test_admin_shop_suspension_marks_shop_unavailable_and_shows_reason_to_owner(): void
+    {
+        [$seller, $shop, $category] = $this->activeSeller();
+        $admin = User::factory()->create(['role' => 'admin', 'status' => 'active']);
+        $reason = 'Informasi produk, layanan, harga, atau foto menyesatkan. Rincian admin: Foto produk tidak sesuai deskripsi.';
+
+        $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/admin/moderation/reason-templates')
+            ->assertOk()
+            ->assertJsonPath('shops.misleading_listing', 'Informasi produk, layanan, harga, atau foto menyesatkan.');
+
+        $this->actingAs($admin, 'sanctum')
+            ->postJson("/api/admin/moderation/shops/{$shop->id}/suspend", [
+                'reason_code' => 'misleading_listing',
+                'reason_detail' => 'Foto produk tidak sesuai deskripsi.',
+            ])
+            ->assertOk();
+
+        $this->assertDatabaseHas('shops', [
+            'id' => $shop->id,
+            'status' => 'suspended',
+            'suspended_from_status' => 'active',
+            'suspension_reason' => $reason,
+            'suspension_reason_code' => 'misleading_listing',
+        ]);
+
+        $this->actingAs($seller, 'sanctum')
+            ->getJson('/api/seller/shop')
+            ->assertOk()
+            ->assertJsonPath('shop.status', 'suspended')
+            ->assertJsonPath('shop.suspension_reason', $reason)
+            ->assertJsonPath('appeal_submitted', false);
+
+        $this->actingAs($seller, 'sanctum')
+            ->putJson('/api/seller/shop/public-contact', ['public_contact' => '081234567890'])
+            ->assertForbidden()
+            ->assertJsonPath('suspension_reason', $reason);
+
+        $this->actingAs($seller, 'sanctum')
+            ->postJson('/api/seller/listings', [
+                'title' => 'Produk yang tidak boleh dibuat',
+                'description' => 'Toko sedang ditangguhkan.',
+                'category_id' => $category->id,
+                'type' => 'product',
+                'price' => 10000,
+                'condition' => 'good',
+                'brand' => 'Merek Uji',
+                'stock' => 1,
+            ])
+            ->assertForbidden()
+            ->assertJsonPath('suspension_reason', $reason);
+
+        $this->actingAs($seller, 'sanctum')
+            ->postJson('/api/seller/shop/suspension-appeals', [
+                'message' => 'Saya telah memperbaiki informasi produk di toko.',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('appeal_submitted', true);
+
+        $this->actingAs($seller, 'sanctum')
+            ->getJson('/api/seller/shop')
+            ->assertOk()
+            ->assertJsonPath('appeal_submitted', true);
+
+        $this->actingAs($seller, 'sanctum')
+            ->postJson('/api/seller/shop/suspension-appeals', [
+                'message' => 'Saya telah memperbaiki informasi produk di toko.',
+            ])
+            ->assertConflict()
+            ->assertJsonPath('appeal_submitted', true);
+
+        $this->assertDatabaseHas('suspension_appeals', [
+            'user_id' => $seller->id,
+            'shop_id' => $shop->id,
+            'target_type' => 'shop',
+            'suspension_reason' => $reason,
+            'status' => 'submitted',
+        ]);
+
+        $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/admin/moderation/appeals')
+            ->assertOk()
+            ->assertJsonPath('data.0.target_type', 'shop')
+            ->assertJsonPath('data.0.shop.id', $shop->id);
+
+        $this->actingAs($admin, 'sanctum')
+            ->postJson("/api/admin/moderation/shops/{$shop->id}/restore")
+            ->assertOk();
+
+        $this->assertDatabaseHas('shops', [
+            'id' => $shop->id,
+            'status' => 'active',
+            'suspended_at' => null,
+            'suspension_reason' => null,
+        ]);
+        $this->assertDatabaseHas('suspension_appeals', [
+            'shop_id' => $shop->id,
+            'target_type' => 'shop',
+            'status' => 'resolved',
+        ]);
+
+        $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/admin/moderation/appeals')
+            ->assertOk()
+            ->assertJsonPath('data.0.status', 'resolved');
+    }
+
+    public function test_buyer_and_shop_owner_can_exchange_private_messages(): void
+    {
+        [$seller, $shop] = $this->activeSeller();
+        $buyer = User::factory()->create(['role' => 'member', 'status' => 'active']);
+        $stranger = User::factory()->create(['role' => 'member', 'status' => 'active']);
+
+        $conversationId = $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/messages/conversations', ['shop_id' => $shop->id])
+            ->assertCreated()
+            ->json('conversation.id');
+
+        $this->actingAs($buyer, 'sanctum')
+            ->postJson("/api/messages/conversations/{$conversationId}/messages", [
+                'message' => 'Apakah produk ini masih tersedia?',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('message.body', 'Apakah produk ini masih tersedia?');
+
+        $this->actingAs($seller, 'sanctum')
+            ->getJson('/api/messages/conversations')
+            ->assertOk()
+            ->assertJsonPath('data.0.unread_count', 1)
+            ->assertJsonPath('data.0.other_party.name', $buyer->name);
+
+        $this->actingAs($stranger, 'sanctum')
+            ->getJson("/api/messages/conversations/{$conversationId}/messages")
+            ->assertNotFound();
+
+        $this->actingAs($seller, 'sanctum')
+            ->getJson("/api/messages/conversations/{$conversationId}/messages")
+            ->assertOk()
+            ->assertJsonPath('data.0.sender_name', $buyer->name)
+            ->assertJsonPath('data.0.is_mine', false)
+            ->assertJsonPath('data.0.body', 'Apakah produk ini masih tersedia?');
+
+        $this->assertDatabaseHas('buyer_seller_messages', [
+            'conversation_id' => $conversationId,
+            'sender_id' => $buyer->id,
+            'body' => 'Apakah produk ini masih tersedia?',
+        ]);
+        $this->assertNotNull(DB::table('buyer_seller_messages')
+            ->where('conversation_id', $conversationId)
+            ->where('sender_id', $buyer->id)
+            ->value('read_at'));
+
+        $this->actingAs($seller, 'sanctum')
+            ->postJson("/api/messages/conversations/{$conversationId}/messages", [
+                'message' => 'Masih tersedia, silakan lihat detail varian.',
+            ])
+            ->assertCreated();
+
+        $this->actingAs($buyer, 'sanctum')
+            ->getJson('/api/messages/conversations')
+            ->assertOk()
+            ->assertJsonPath('data.0.unread_count', 1);
+    }
+
+    public function test_chat_rejects_self_contact_and_suspended_shop_messages(): void
+    {
+        [$seller, $shop] = $this->activeSeller();
+        $buyer = User::factory()->create(['role' => 'member', 'status' => 'active']);
+
+        $this->actingAs($seller, 'sanctum')
+            ->postJson('/api/messages/conversations', ['shop_id' => $shop->id])
+            ->assertUnprocessable();
+
+        $conversationId = $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/messages/conversations', ['shop_id' => $shop->id])
+            ->assertCreated()
+            ->json('conversation.id');
+
+        $shop->forceFill([
+            'status' => 'suspended',
+            'suspended_at' => now(),
+        ])->save();
+
+        $this->actingAs($seller, 'sanctum')
+            ->postJson("/api/messages/conversations/{$conversationId}/messages", [
+                'message' => 'Pesan yang tidak dapat dikirim.',
+            ])
+            ->assertConflict();
+
+        $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/messages/conversations', ['shop_id' => $shop->id])
+            ->assertConflict();
+    }
+
+    public function test_suspending_member_restores_the_original_shop_status(): void
+    {
+        [$seller, $shop] = $this->activeSeller();
+        $admin = User::factory()->create(['role' => 'admin', 'status' => 'active']);
+        $reason = 'Informasi identitas atau kontak tidak valid atau menyesatkan. Rincian admin: Pemilik belum memverifikasi akun.';
+
+        $this->actingAs($admin, 'sanctum')
+            ->postJson("/api/admin/moderation/users/{$seller->id}/suspend", [
+                'reason_code' => 'false_identity',
+                'reason_detail' => 'Pemilik belum memverifikasi akun.',
+            ])
+            ->assertOk();
+
+        $this->assertDatabaseHas('shops', [
+            'id' => $shop->id,
+            'status' => 'suspended',
+            'suspended_from_status' => 'active',
+            'suspension_reason' => 'Akun pemilik ditangguhkan: '.$reason,
+            'suspension_reason_code' => 'false_identity',
+        ]);
+
+        $this->actingAs($admin, 'sanctum')
+            ->postJson("/api/admin/moderation/users/{$seller->id}/restore")
+            ->assertOk();
+
+        $this->assertDatabaseHas('shops', [
+            'id' => $shop->id,
+            'status' => 'active',
+            'suspended_at' => null,
+            'suspension_reason' => null,
+        ]);
+    }
+
+    public function test_checkout_reports_midtrans_credential_rejection_without_exposing_provider_response(): void
+    {
+        $this->enableMidtrans();
+        Http::fake([
+            'https://app.sandbox.midtrans.com/snap/v1/transactions' => Http::response([
+                'error_messages' => ['Access denied'],
+                'status_code' => '401',
+            ], 401),
+        ]);
+        [$seller, $shop, $category] = $this->activeSeller();
+        $listing = $shop->listings()->create([
+            'category_id' => $category->id,
+            'type' => 'product',
+            'title' => 'Produk Uji Pembayaran',
+            'slug' => 'produk-uji-pembayaran',
+            'description' => 'Produk untuk menguji penolakan kredensial Midtrans.',
+            'price' => 50000,
+            'status' => 'active',
+        ]);
+        $listing->productDetail()->create([
+            'condition' => 'new',
+            'stock' => 2,
+            'weight_grams' => 500,
+        ]);
+        $buyer = User::factory()->create(['role' => 'member', 'status' => 'active']);
+        $address = $buyer->addresses()->create([
+            'label' => 'Rumah',
+            'recipient_name' => 'Pembeli Test',
+            'phone' => '+628111111111',
+            'province' => 'JAWA BARAT',
+            'city' => 'KOTA SERANG',
+            'district' => 'SERANG',
+            'subdistrict' => 'CIPARE',
+            'postal_code' => '42111',
+            'address_line' => 'Jl. Pembeli No. 1',
+            'is_default' => true,
+        ]);
+
+        $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/orders/checkout', [
+                'address_id' => $address->id,
+                'listing_id' => $listing->id,
+                'quantity' => 1,
+            ])
+            ->assertStatus(502)
+            ->assertJsonPath(
+                'message',
+                'Midtrans menolak Server Key. Pastikan key aktif dan cocok dengan lingkungan Sandbox yang dipilih.'
+            )
+            ->assertJsonMissing(['error_messages' => ['Access denied']]);
+
+        $this->assertDatabaseHas('payments', ['status' => 'failed']);
+    }
+
+    public function test_checkout_marks_payment_unknown_when_snap_response_has_no_valid_payment_url(): void
+    {
+        $this->enableMidtrans();
+        Http::fake([
+            'https://app.sandbox.midtrans.com/snap/v1/transactions' => Http::response([
+                'token' => 'sandbox-token',
+            ], 201),
+        ]);
+        [, $shop, $category] = $this->activeSeller();
+        $listing = $shop->listings()->create([
+            'category_id' => $category->id,
+            'type' => 'product',
+            'title' => 'Produk Tanpa Link Pembayaran',
+            'slug' => 'produk-tanpa-link-pembayaran',
+            'description' => 'Produk untuk menguji respons Snap yang tidak lengkap.',
+            'price' => 50000,
+            'status' => 'active',
+        ]);
+        $listing->productDetail()->create([
+            'condition' => 'new',
+            'stock' => 2,
+            'weight_grams' => 500,
+        ]);
+        $buyer = User::factory()->create(['role' => 'member', 'status' => 'active']);
+        $address = $buyer->addresses()->create([
+            'label' => 'Rumah',
+            'recipient_name' => 'Pembeli Test',
+            'phone' => '+628111111111',
+            'province' => 'JAWA BARAT',
+            'city' => 'KOTA SERANG',
+            'district' => 'SERANG',
+            'subdistrict' => 'CIPARE',
+            'postal_code' => '42111',
+            'address_line' => 'Jl. Pembeli No. 1',
+            'is_default' => true,
+        ]);
+
+        $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/orders/checkout', [
+                'address_id' => $address->id,
+                'listing_id' => $listing->id,
+                'quantity' => 1,
+            ])
+            ->assertStatus(502)
+            ->assertJsonPath(
+                'message',
+                'Midtrans merespons tetapi SiToko.id tidak menerima link pembayaran yang valid. Periksa riwayat pesanan sebelum mencoba lagi.'
+            )
+            ->assertJsonStructure(['order_number']);
+
+        $this->assertDatabaseHas('payments', ['status' => 'provider_unknown']);
+    }
+
+    public function test_checkout_accepts_midtrans_snap_redirect_paths_on_the_sandbox_host(): void
+    {
+        $this->enableMidtrans();
+        Http::fake([
+            'https://app.sandbox.midtrans.com/snap/v1/transactions' => Http::response([
+                'token' => 'sandbox-token',
+                'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v4/redirection/sandbox-token',
+            ], 201),
+        ]);
+        [, $shop, $category] = $this->activeSeller();
+        $listing = $shop->listings()->create([
+            'category_id' => $category->id,
+            'type' => 'product',
+            'title' => 'Produk Checkout Sandbox',
+            'slug' => 'produk-checkout-sandbox',
+            'description' => 'Produk untuk menguji URL redirect Snap.',
+            'price' => 50000,
+            'status' => 'active',
+        ]);
+        $listing->productDetail()->create([
+            'condition' => 'new',
+            'stock' => 2,
+            'weight_grams' => 500,
+        ]);
+        $buyer = User::factory()->create(['role' => 'member', 'status' => 'active']);
+        $address = $buyer->addresses()->create([
+            'label' => 'Rumah',
+            'recipient_name' => 'Pembeli Test',
+            'phone' => '+628111111111',
+            'province' => 'JAWA BARAT',
+            'city' => 'KOTA SERANG',
+            'district' => 'SERANG',
+            'subdistrict' => 'CIPARE',
+            'postal_code' => '42111',
+            'address_line' => 'Jl. Pembeli No. 1',
+            'is_default' => true,
+        ]);
+
+        $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/orders/checkout', [
+                'address_id' => $address->id,
+                'listing_id' => $listing->id,
+                'quantity' => 1,
+            ])
+            ->assertCreated()
+            ->assertJsonPath(
+                'payment_url',
+                'https://app.sandbox.midtrans.com/snap/v4/redirection/sandbox-token'
+            );
+    }
+
+    public function test_customer_can_cancel_pending_order_and_stock_is_restored(): void
+    {
+        [$seller, $shop, $category] = $this->activeSeller();
+        $listing = $shop->listings()->create([
+            'category_id' => $category->id,
+            'type' => 'product',
+            'title' => 'Produk untuk pembatalan',
+            'slug' => 'produk-untuk-pembatalan',
+            'description' => 'Produk tes pembatalan.',
+            'price' => 50000,
+            'status' => 'active',
+        ]);
+        $productDetail = $listing->productDetail()->create([
+            'condition' => 'new',
+            'stock' => 2,
+            'weight_grams' => 500,
+        ]);
+        $productDetail->decrement('stock');
+
+        $buyer = User::factory()->create(['role' => 'member', 'status' => 'active']);
+        $order = $buyer->orders()->create([
+            'order_number' => 'ORD-CANCEL-TEST',
+            'grand_total' => 50000,
+            'payment_status' => 'pending',
+            'status' => 'pending',
+        ]);
+        $sellerOrder = $order->sellerOrders()->create([
+            'shop_id' => $shop->id,
+            'seller_user_id' => $seller->id,
+            'seller_order_number' => 'SO-CANCEL-TEST',
+            'shop_name' => $shop->name,
+            'subtotal' => 50000,
+            'total_amount' => 50000,
+            'status' => 'pending',
+        ]);
+        $sellerOrder->items()->create([
+            'listing_id' => $listing->id,
+            'listing_type' => 'product',
+            'listing_title' => $listing->title,
+            'quantity' => 1,
+            'unit_price' => 50000,
+            'subtotal' => 50000,
+            'attributes' => [],
+        ]);
+        $order->payments()->create([
+            'payment_number' => 'PAY-CANCEL-TEST',
+            'provider' => 'midtrans',
+            'provider_reference' => $order->order_number,
+            'amount' => 50000,
+            'currency' => 'IDR',
+            'status' => 'pending',
+        ]);
+
+        $this->actingAs($buyer, 'sanctum')
+            ->postJson("/api/orders/{$order->id}/cancel")
+            ->assertOk()
+            ->assertJsonPath('message', 'Pesanan berhasil dibatalkan.');
+
+        $this->assertSame('cancelled', $order->fresh()->status);
+        $this->assertSame('failed', $order->fresh()->payment_status);
+        $this->assertSame('cancelled', $sellerOrder->fresh()->status);
+        $this->assertSame('failed', $order->payments()->firstOrFail()->status);
+        $this->assertSame(2, $productDetail->fresh()->stock);
+    }
+
+    public function test_customer_cannot_cancel_another_users_order_or_a_paid_order(): void
+    {
+        $buyer = User::factory()->create(['role' => 'member', 'status' => 'active']);
+        $otherUser = User::factory()->create(['role' => 'member', 'status' => 'active']);
+        $order = $buyer->orders()->create([
+            'order_number' => 'ORD-CANCEL-OWNER',
+            'grand_total' => 50000,
+            'payment_status' => 'paid',
+            'status' => 'processing',
+        ]);
+        $order->payments()->create([
+            'payment_number' => 'PAY-CANCEL-OWNER',
+            'provider' => 'midtrans',
+            'provider_reference' => $order->order_number,
+            'amount' => 50000,
+            'currency' => 'IDR',
+            'status' => 'paid',
+        ]);
+
+        $this->actingAs($otherUser, 'sanctum')
+            ->postJson("/api/orders/{$order->id}/cancel")
+            ->assertNotFound();
+
+        $this->actingAs($buyer, 'sanctum')
+            ->postJson("/api/orders/{$order->id}/cancel")
+            ->assertStatus(409);
+
+        $this->assertSame('paid', $order->fresh()->payments()->firstOrFail()->status);
+    }
+
+    public function test_orders_expose_only_valid_pending_payment_links(): void
+    {
+        $buyer = User::factory()->create(['role' => 'member', 'status' => 'active']);
+        $activeOrder = $buyer->orders()->create([
+            'order_number' => 'ORD-ACTIVE-LINK',
+            'grand_total' => 50000,
+            'payment_status' => 'pending',
+            'status' => 'pending',
+        ]);
+        $activeOrder->payments()->create([
+            'payment_number' => 'PAY-ACTIVE-LINK',
+            'provider' => 'midtrans',
+            'provider_reference' => $activeOrder->order_number,
+            'amount' => 50000,
+            'currency' => 'IDR',
+            'status' => 'pending',
+            'expired_at' => now()->addHour(),
+            'provider_response' => [
+                'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v2/vtweb/test-token',
+            ],
+        ]);
+        $expiredOrder = $buyer->orders()->create([
+            'order_number' => 'ORD-EXPIRED-LINK',
+            'grand_total' => 50000,
+            'payment_status' => 'pending',
+            'status' => 'pending',
+        ]);
+        $expiredOrder->payments()->create([
+            'payment_number' => 'PAY-EXPIRED-LINK',
+            'provider' => 'midtrans',
+            'provider_reference' => $expiredOrder->order_number,
+            'amount' => 50000,
+            'currency' => 'IDR',
+            'status' => 'pending',
+            'expired_at' => now()->subMinute(),
+            'provider_response' => [
+                'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v2/vtweb/expired-token',
+            ],
+        ]);
+        $unknownOrder = $buyer->orders()->create([
+            'order_number' => 'ORD-UNKNOWN-LINK',
+            'grand_total' => 50000,
+            'payment_status' => 'pending',
+            'status' => 'pending',
+        ]);
+        $unknownOrder->payments()->create([
+            'payment_number' => 'PAY-UNKNOWN-LINK',
+            'provider' => 'midtrans',
+            'provider_reference' => $unknownOrder->order_number,
+            'amount' => 50000,
+            'currency' => 'IDR',
+            'status' => 'provider_unknown',
+        ]);
+
+        $response = $this->actingAs($buyer, 'sanctum')->getJson('/api/orders')->assertOk();
+        $orders = collect($response->json('data'))->keyBy('id');
+
+        $this->assertSame(
+            'https://app.sandbox.midtrans.com/snap/v2/vtweb/test-token',
+            $orders[$activeOrder->id]['payment_url']
+        );
+        $this->assertNull($orders[$expiredOrder->id]['payment_url']);
+        $this->assertArrayNotHasKey('provider_response', $orders[$activeOrder->id]['payments'][0]);
+        $this->assertFalse($orders[$unknownOrder->id]['can_cancel']);
+    }
+}

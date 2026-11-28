@@ -1,0 +1,127 @@
+<?php
+
+use App\Http\Controllers\Api\AddressController;
+use App\Http\Controllers\Api\Admin\AdminInsightController;
+use App\Http\Controllers\Api\Admin\AdminPayoutController;
+use App\Http\Controllers\Api\Admin\ModerationController;
+use App\Http\Controllers\Api\Admin\PaymentGatewayController;
+use App\Http\Controllers\Api\Admin\ShopApprovalController;
+use App\Http\Controllers\Api\Admin\SuspensionAppealController as AdminSuspensionAppealController;
+use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\BuyerSellerMessageController;
+use App\Http\Controllers\Api\CartController;
+use App\Http\Controllers\Api\CatalogController;
+use App\Http\Controllers\Api\LegacyAccountVerificationController;
+use App\Http\Controllers\Api\OrderController;
+use App\Http\Controllers\Api\PasswordRecoveryController;
+use App\Http\Controllers\Api\PhoneRecoveryController;
+use App\Http\Controllers\Api\ProfileController;
+use App\Http\Controllers\Api\RegionController;
+use App\Http\Controllers\Api\RegistrationController;
+use App\Http\Controllers\Api\SellerListingController;
+use App\Http\Controllers\Api\ShopController;
+use App\Http\Controllers\Api\ShopReviewController;
+use App\Http\Controllers\Api\SuspensionAppealController;
+use Illuminate\Support\Facades\Route;
+
+Route::post('/register', [RegistrationController::class, 'register'])->middleware('throttle:5,1');
+Route::post('/registration/verify-email', [RegistrationController::class, 'verifyEmail'])->middleware('throttle:10,1');
+Route::post('/account/verify-email/request', [LegacyAccountVerificationController::class, 'requestEmail'])->middleware('throttle:5,1');
+Route::post('/account/verify-email/confirm', [LegacyAccountVerificationController::class, 'confirmEmail'])->middleware('throttle:10,1');
+Route::post('/phone-recovery/email/request', [PhoneRecoveryController::class, 'requestEmail'])->middleware('throttle:5,1');
+Route::post('/phone-recovery/email/confirm', [PhoneRecoveryController::class, 'confirmEmail'])->middleware('throttle:10,1');
+Route::post('/phone-recovery/request', [PhoneRecoveryController::class, 'request'])->middleware('throttle:5,1');
+Route::post('/password-recovery/request', [PasswordRecoveryController::class, 'requestEmail'])->middleware('throttle:5,1');
+Route::post('/password-recovery/verify', [PasswordRecoveryController::class, 'verifyEmail'])->middleware('throttle:10,1');
+Route::post('/password-recovery/reset', [PasswordRecoveryController::class, 'resetPassword'])->middleware('throttle:5,1');
+Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:5,1');
+Route::post('/login/verify-otp', [AuthController::class, 'verifyLoginOtp'])->middleware('throttle:10,1');
+Route::post('/suspension-appeals/account', [SuspensionAppealController::class, 'submitSuspendedAccount'])
+    ->middleware('throttle:5,1');
+Route::post('/payments/midtrans/notification', [OrderController::class, 'midtransNotification'])
+    ->middleware('throttle:60,1');
+Route::get('/catalog/categories', [CatalogController::class, 'categories']);
+Route::get('/catalog/shops', [CatalogController::class, 'shops']);
+Route::get('/catalog/listings', [CatalogController::class, 'index']);
+Route::get('/catalog/listings/{slug}', [CatalogController::class, 'show']);
+Route::get('/regions/provinces', [RegionController::class, 'provinces']);
+Route::get('/regions/regencies/{provinceId}', [RegionController::class, 'regencies']);
+Route::get('/regions/districts/{regencyId}', [RegionController::class, 'districts']);
+Route::get('/regions/villages/{districtId}', [RegionController::class, 'villages']);
+
+Route::middleware(['auth:sanctum', 'account.active'])->group(function () {
+    Route::prefix('admin')->middleware('admin')->group(function () {
+        Route::get('/insights', [AdminInsightController::class, 'index']);
+        Route::get('/payouts', [AdminPayoutController::class, 'index']);
+        Route::post('/payouts', [AdminPayoutController::class, 'store'])->middleware('throttle:10,1');
+        Route::post('/payouts/{withdrawalId}/approve', [AdminPayoutController::class, 'approve'])->middleware('throttle:10,1');
+        Route::post('/payouts/{withdrawalId}/reject', [AdminPayoutController::class, 'reject'])->middleware('throttle:10,1');
+        Route::post('/payouts/{withdrawalId}/refresh', [AdminPayoutController::class, 'refresh'])->middleware('throttle:10,1');
+        Route::get('/payment-gateways', [PaymentGatewayController::class, 'index']);
+        Route::get('/payment-gateways/audits', [PaymentGatewayController::class, 'audits']);
+        Route::post('/payment-gateways', [PaymentGatewayController::class, 'store']);
+        Route::put('/payment-gateways/{gatewayId}', [PaymentGatewayController::class, 'update']);
+
+        Route::get('/shops', [ShopApprovalController::class, 'index']);
+        Route::post('/shops/{shopId}/approve', [ShopApprovalController::class, 'approve']);
+        Route::post('/shops/{shopId}/reject', [ShopApprovalController::class, 'reject']);
+        Route::get('/moderation/users', [ModerationController::class, 'users']);
+        Route::get('/moderation/shops', [ModerationController::class, 'shops']);
+        Route::get('/moderation/reason-templates', [ModerationController::class, 'reasonTemplates']);
+        Route::get('/moderation/appeals', [AdminSuspensionAppealController::class, 'index']);
+        Route::post('/moderation/users/{userId}/suspend', [ModerationController::class, 'suspendUser']);
+        Route::post('/moderation/users/{userId}/restore', [ModerationController::class, 'restoreUser']);
+        Route::post('/moderation/shops/{shopId}/suspend', [ModerationController::class, 'suspendShop']);
+        Route::post('/moderation/shops/{shopId}/restore', [ModerationController::class, 'restoreShop']);
+    });
+
+    Route::post('/logout', [AuthController::class, 'logout']);
+    Route::get('/user', [AuthController::class, 'user']);
+    Route::get('/messages/conversations', [BuyerSellerMessageController::class, 'index']);
+    Route::post('/messages/conversations', [BuyerSellerMessageController::class, 'store'])->middleware('throttle:10,1');
+    Route::get('/messages/conversations/{conversationId}/messages', [BuyerSellerMessageController::class, 'messages'])
+        ->whereNumber('conversationId')
+        ->middleware('throttle:120,1');
+    Route::post('/messages/conversations/{conversationId}/messages', [BuyerSellerMessageController::class, 'send'])
+        ->whereNumber('conversationId')
+        ->middleware('throttle:30,1');
+    Route::get('/seller/shop', [ShopController::class, 'show']);
+    Route::post('/seller/shop', [ShopController::class, 'store'])->middleware('throttle:5,1');
+    Route::post('/seller/shop/suspension-appeals', [SuspensionAppealController::class, 'submitSuspendedShop'])
+        ->middleware('throttle:3,1');
+    Route::get('/seller/listings/categories', [SellerListingController::class, 'categories']);
+    Route::get('/seller/listings', [SellerListingController::class, 'index']);
+    Route::get('/seller/orders', [OrderController::class, 'sellerOrders']);
+    Route::middleware('seller.shop.active')->group(function () {
+        Route::put('/seller/shop/details', [ShopController::class, 'updateDetails']);
+        Route::put('/seller/shop/public-contact', [ShopController::class, 'updatePublicContact']);
+        Route::put('/seller/shop/payout-account', [ShopController::class, 'updatePayoutAccount']);
+        Route::post('/seller/listings', [SellerListingController::class, 'store'])->middleware('throttle:10,1');
+        Route::put('/seller/listings/{listingId}', [SellerListingController::class, 'update']);
+        Route::delete('/seller/listings/{listingId}', [SellerListingController::class, 'destroy']);
+        Route::put('/seller/orders/{sellerOrderId}/status', [OrderController::class, 'updateSellerStatus']);
+    });
+
+    Route::get('/cart', [CartController::class, 'index']);
+    Route::post('/cart/items', [CartController::class, 'store']);
+    Route::put('/cart/items/{itemId}', [CartController::class, 'update']);
+    Route::delete('/cart/items/{itemId}', [CartController::class, 'destroy']);
+    Route::delete('/cart', [CartController::class, 'clear']);
+
+    Route::get('/addresses', [AddressController::class, 'index']);
+    Route::post('/addresses', [AddressController::class, 'store']);
+    Route::put('/addresses/{addressId}', [AddressController::class, 'update']);
+    Route::delete('/addresses/{addressId}', [AddressController::class, 'destroy']);
+    Route::get('/orders', [OrderController::class, 'index']);
+    Route::get('/orders/{orderId}', [OrderController::class, 'show']);
+    Route::post('/orders/checkout', [OrderController::class, 'checkout']);
+    Route::post('/orders/{orderId}/cancel', [OrderController::class, 'cancel']);
+    Route::get('/catalog/shops/{shopId}/review-eligibility', [ShopReviewController::class, 'eligibility']);
+    Route::post('/catalog/shops/{shopId}/reviews', [ShopReviewController::class, 'store'])->middleware('throttle:10,1');
+
+    Route::get('/profile', [ProfileController::class, 'show']);
+    Route::put('/profile', [ProfileController::class, 'update']);
+    Route::put('/profile/phone', [ProfileController::class, 'updatePhone']);
+    Route::post('/profile/avatar', [ProfileController::class, 'updateAvatar']);
+    Route::delete('/profile/avatar', [ProfileController::class, 'deleteAvatar']);
+});

@@ -1,0 +1,789 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\CartItem;
+use App\Models\Listing;
+use App\Models\ListingVariant;
+use App\Models\Order;
+use App\Models\Payment;
+use App\Models\PaymentWebhookEvent;
+use App\Models\PlatformCommission;
+use App\Models\Refund;
+use App\Models\SellerOrder;
+use App\Models\SellerOrderStatusHistory;
+use App\Models\Shop;
+use App\Services\MidtransService;
+use App\Services\SellerWalletService;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+
+class OrderController extends Controller
+{
+    public function index(Request $request): JsonResponse
+    {
+        $orders = Order::query()
+            ->where('user_id', $request->user()->id)
+            ->with([
+                'sellerOrders.shop:id,name,slug',
+                'sellerOrders.items',
+                'payments',
+            ])
+            ->latest()
+            ->paginate(20);
+
+        $orders->getCollection()->each(
+            fn (Order $order) => $this->attachPaymentActionData($order)
+        );
+
+        return response()->json($orders);
+    }
+
+    public function show(Request $request, int $orderId): JsonResponse
+    {
+        $order = Order::query()
+            ->whereKey($orderId)
+            ->where('user_id', $request->user()->id)
+            ->with([
+                'sellerOrders.shop:id,name,slug',
+                'sellerOrders.items',
+                'sellerOrders.shipments',
+                'payments',
+            ])
+            ->firstOrFail();
+
+        $this->attachPaymentActionData($order);
+
+        return response()->json(['order' => $order]);
+    }
+
+    public function checkout(Request $request, MidtransService $midtrans): JsonResponse
+    {
+        $validated = $request->validate([
+            'address_id' => ['required', 'integer'],
+            'listing_id' => ['nullable', 'integer'],
+            'variant_id' => ['nullable', 'integer', 'exists:listing_variants,id'],
+            'quantity' => ['required_with:listing_id', 'integer', 'min:1', 'max:100'],
+            'notes' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        try {
+            $gateway = $midtrans->gateway();
+            $credentials = $gateway->credentials ?? [];
+            $serverKey = $credentials['server_key'] ?? null;
+        } catch (\RuntimeException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 503);
+        }
+
+        if (! is_string($serverKey) || trim($serverKey) === '') {
+            return response()->json(['message' => 'Server Key Midtrans belum dikonfigurasi.'], 503);
+        }
+
+        $address = $request->user()->addresses()->find($validated['address_id']);
+        if (! $address) {
+            throw ValidationException::withMessages([
+                'address_id' => ['Alamat pengiriman tidak ditemukan.'],
+            ]);
+        }
+
+        $directListingId = $validated['listing_id'] ?? null;
+        if ($directListingId) {
+            $listing = Listing::query()
+                ->whereKey($directListingId)
+                ->where('status', 'active')
+                ->with(['shop', 'productDetail', 'serviceDetail', 'variants'])
+                ->first();
+
+            if (! $listing || ! $listing->shop?->isAvailable()) {
+                throw ValidationException::withMessages([
+                    'listing_id' => ['Listing tidak tersedia.'],
+                ]);
+            }
+
+            if ((int) $listing->shop->user_id === (int) $request->user()->id) {
+                throw ValidationException::withMessages([
+                    'listing_id' => ['Kamu tidak dapat checkout listing dari tokomu sendiri.'],
+                ]);
+            }
+
+            if ($listing->type === 'service' && (int) $validated['quantity'] !== 1) {
+                throw ValidationException::withMessages([
+                    'quantity' => ['Jumlah layanan harus satu.'],
+                ]);
+            }
+
+            $variant = isset($validated['variant_id'])
+                ? $listing->variants->firstWhere('id', $validated['variant_id'])
+                : null;
+            if ($listing->variants->isNotEmpty() && ! $variant) {
+                throw ValidationException::withMessages([
+                    'variant_id' => ['Pilih ukuran atau warna sebelum checkout.'],
+                ]);
+            }
+            if (isset($validated['variant_id']) && ! $variant) {
+                throw ValidationException::withMessages([
+                    'variant_id' => ['Varian tidak sesuai dengan listing.'],
+                ]);
+            }
+
+            $directItem = new CartItem([
+                'listing_id' => $listing->id,
+                'variant_id' => $variant?->id,
+                'variant_key' => $variant ? 'variant-'.$variant->id : 'default',
+                'quantity' => $validated['quantity'],
+            ]);
+            $directItem->setRelation('listing', $listing);
+            $directItem->setRelation('variant', $variant);
+            $items = collect([$directItem]);
+            $cart = null;
+            $cartItemIds = collect();
+        } else {
+            $cart = $request->user()->cart()->with([
+                'items.listing.shop',
+                'items.listing.productDetail',
+                'items.listing.serviceDetail',
+                'items.listing.variants',
+                'items.variant',
+            ])->first();
+
+            $cartItems = $cart?->items ?? collect();
+            $items = $cartItems
+                ->filter(fn ($item) => $item->listing
+                    && $item->listing->status === 'active'
+                    && $item->listing->shop?->isAvailable())
+                ->values();
+
+            if ($items->count() !== $cartItems->count()) {
+                throw ValidationException::withMessages([
+                    'cart' => ['Keranjang berisi produk dari toko yang tidak tersedia.'],
+                ]);
+            }
+
+            if ($items->isEmpty()) {
+                throw ValidationException::withMessages([
+                    'cart' => ['Keranjang kosong atau produk sudah tidak tersedia.'],
+                ]);
+            }
+
+            $cartItemIds = $items->pluck('id');
+        }
+
+        foreach ($items as $item) {
+            if ($item->listing->type === 'service' && (int) $item->quantity !== 1) {
+                throw ValidationException::withMessages([
+                    'quantity' => ['Jumlah layanan harus satu.'],
+                ]);
+            }
+
+            if ($item->listing->type === 'product') {
+                $detail = $item->listing->productDetail;
+                $hasVariants = $item->listing->variants->isNotEmpty();
+                if ($hasVariants && ! $item->variant) {
+                    throw ValidationException::withMessages([
+                        'cart' => ['Pilih ukuran atau warna untuk "'.$item->listing->title.'".'],
+                    ]);
+                }
+                $availableStock = $item->variant?->stock ?? $detail?->stock;
+                if (! $detail || $availableStock < $item->quantity) {
+                    throw ValidationException::withMessages([
+                        'cart' => ['Stok varian produk "'.$item->listing->title.'" tidak mencukupi.'],
+                    ]);
+                }
+            }
+        }
+
+        $paymentAmount = (int) round($items->sum(function ($item) {
+            $itemSubtotal = (float) $item->listing->price * $item->quantity;
+            if ($item->listing->type !== 'service') {
+                return $itemSubtotal;
+            }
+
+            $dpPercentage = (float) ($item->listing->serviceDetail?->dp_percentage ?? 100);
+
+            return $itemSubtotal * $dpPercentage / 100;
+        }));
+
+        if ($paymentAmount < 1) {
+            throw ValidationException::withMessages([
+                'cart' => ['Total pembayaran awal harus lebih dari Rp1. Atur persentase uang muka layanan.'],
+            ]);
+        }
+
+        $order = DB::transaction(function () use ($request, $validated, $address, $items, $paymentAmount) {
+            $shops = Shop::query()
+                ->whereIn('id', $items->pluck('listing.shop_id')->unique())
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
+
+            foreach ($items as $item) {
+                $shop = $shops->get($item->listing->shop_id);
+                if (! $shop?->isAvailable()) {
+                    throw ValidationException::withMessages([
+                        'cart' => ['Keranjang berisi produk dari toko yang tidak tersedia.'],
+                    ]);
+                }
+
+                if ($item->listing->type === 'product') {
+                    if ($item->variant) {
+                        $lockedVariant = ListingVariant::query()
+                            ->where('listing_id', $item->listing_id)
+                            ->lockForUpdate()
+                            ->find($item->variant_id);
+                        if (! $lockedVariant || $lockedVariant->stock < $item->quantity) {
+                            throw ValidationException::withMessages([
+                                'cart' => ['Stok varian produk "'.$item->listing->title.'" tidak mencukupi.'],
+                            ]);
+                        }
+                    } else {
+                        $lockedDetail = $item->listing->productDetail()
+                            ->lockForUpdate()
+                            ->first();
+                        if (! $lockedDetail || $lockedDetail->stock < $item->quantity) {
+                            throw ValidationException::withMessages([
+                                'cart' => ['Stok "'.$item->listing->title.'" tidak mencukupi.'],
+                            ]);
+                        }
+                    }
+                }
+            }
+
+            $subtotal = $items->sum(fn ($item) => (float) $item->listing->price * $item->quantity);
+            $orderNumber = 'ORD-'.strtoupper(Str::random(10));
+
+            $order = $request->user()->orders()->create([
+                'order_number' => $orderNumber,
+                'shipping_address_id' => $address->id,
+                'recipient_name' => $address->recipient_name,
+                'recipient_phone' => $address->phone,
+                'shipping_address' => collect([
+                    $address->address_line,
+                    $address->subdistrict,
+                    $address->district,
+                    $address->city,
+                    $address->province,
+                    $address->postal_code,
+                ])->filter()->implode(', '),
+                'subtotal' => $subtotal,
+                'shipping_total' => 0,
+                'discount_total' => 0,
+                'grand_total' => $subtotal,
+                'payment_status' => 'pending',
+                'status' => 'pending',
+                'notes' => $validated['notes'] ?? null,
+            ]);
+
+            $grouped = $items->groupBy(fn ($item) => $item->listing->shop_id);
+
+            foreach ($grouped as $shopId => $shopItems) {
+                $listing = $shopItems->first()->listing;
+                $shopSubtotal = $shopItems->sum(fn ($item) => (float) $item->listing->price * $item->quantity);
+                $sellerOrder = SellerOrder::create([
+                    'order_id' => $order->id,
+                    'shop_id' => $shopId,
+                    'seller_user_id' => $listing->shop->user_id,
+                    'seller_order_number' => 'SO-'.strtoupper(Str::random(10)),
+                    'shop_name' => $listing->shop->name,
+                    'subtotal' => $shopSubtotal,
+                    'shipping_fee' => 0,
+                    'discount_amount' => 0,
+                    'total_amount' => $shopSubtotal,
+                    'status' => 'pending',
+                ]);
+
+                SellerOrderStatusHistory::create([
+                    'seller_order_id' => $sellerOrder->id,
+                    'old_status' => null,
+                    'new_status' => 'pending',
+                    'note' => 'Pesanan baru diterima.',
+                ]);
+
+                foreach ($shopItems as $item) {
+                    $sellerOrder->items()->create([
+                        'listing_id' => $item->listing_id,
+                        'listing_type' => $item->listing->type,
+                        'listing_title' => $item->listing->title,
+                        'quantity' => $item->quantity,
+                        'unit_price' => $item->listing->price,
+                        'subtotal' => (float) $item->listing->price * $item->quantity,
+                        'attributes' => $item->variant
+                            ? ['variant_id' => $item->variant->id] + $item->variant->attributes
+                            : [],
+                    ]);
+
+                    if ($item->listing->type === 'product') {
+                        if ($item->variant) {
+                            $item->variant->decrement('stock', $item->quantity);
+                        }
+                        $item->listing->productDetail->decrement('stock', $item->quantity);
+                    }
+                }
+
+                PlatformCommission::create([
+                    'seller_order_id' => $sellerOrder->id,
+                    'commission_rate' => 0,
+                    'commission_base' => $shopSubtotal,
+                    'commission_amount' => 0,
+                    'status' => 'pending',
+                    'calculated_at' => now(),
+                ]);
+            }
+
+            $order->payments()->create([
+                'payment_number' => 'PAY-'.strtoupper(Str::random(10)),
+                'provider' => 'midtrans',
+                'provider_reference' => $orderNumber,
+                'amount' => $paymentAmount,
+                'currency' => 'IDR',
+                'payment_method' => 'snap',
+                'status' => 'pending',
+                'expired_at' => now()->addDay(),
+                'provider_response' => [],
+            ]);
+
+            return $order;
+        });
+
+        $customerName = trim((string) $request->user()->name);
+        $profilePhone = $request->user()->profile?->phone;
+        $payload = [
+            'transaction_details' => [
+                'order_id' => $order->order_number,
+                'gross_amount' => $paymentAmount,
+            ],
+            'customer_details' => [
+                'first_name' => $customerName !== '' ? $customerName : 'Pembeli',
+                'email' => $request->user()->email,
+            ],
+        ];
+        if ($profilePhone) {
+            $payload['customer_details']['phone'] = $profilePhone;
+        }
+
+        try {
+            $providerResponse = $midtrans->createSnapTransaction(
+                $credentials,
+                $gateway->environment,
+                $payload
+            );
+        } catch (ConnectionException) {
+            $order->payments()->firstOrFail()->update(['status' => 'provider_unknown']);
+
+            return response()->json([
+                'message' => 'Status pembuatan pembayaran belum dapat dipastikan. Periksa riwayat pesanan sebelum mencoba lagi.',
+                'order_number' => $order->order_number,
+            ], 502);
+        }
+
+        $redirectUrl = $providerResponse->json('redirect_url');
+        $redirectHost = is_string($redirectUrl) ? parse_url($redirectUrl, PHP_URL_HOST) : null;
+        $expectedHost = $gateway->environment === 'production'
+            ? 'app.midtrans.com'
+            : 'app.sandbox.midtrans.com';
+        $redirectPath = is_string($redirectUrl)
+            ? parse_url($redirectUrl, PHP_URL_PATH)
+            : null;
+        $redirectPathIsSnap = is_string($redirectPath)
+            && str_starts_with($redirectPath, '/snap/')
+            && strlen($redirectPath) > strlen('/snap/');
+
+        if (
+            $providerResponse->successful()
+            && is_string($redirectUrl)
+            && parse_url($redirectUrl, PHP_URL_SCHEME) === 'https'
+            && $redirectHost === $expectedHost
+            && $redirectPathIsSnap
+        ) {
+            $order->payments()->firstOrFail()->update([
+                'provider_response' => ['redirect_url' => $redirectUrl],
+            ]);
+            if ($cart) {
+                $cart->items()->whereIn('id', $cartItemIds)->delete();
+            }
+
+            return response()->json([
+                'message' => 'Pesanan berhasil dibuat. Selesaikan pembayaran melalui Midtrans.',
+                'order' => $order->load(['sellerOrders.items', 'payments']),
+                'payment_url' => $redirectUrl,
+            ], 201);
+        }
+
+        $providerStatus = $providerResponse->status();
+        $responseToken = $providerResponse->json('token');
+        $diagnostics = [
+            'order_number' => $order->order_number,
+            'http_status' => $providerStatus,
+            'midtrans_status_code' => $providerResponse->json('status_code'),
+            'token_present' => is_string($responseToken) && $responseToken !== '',
+            'redirect_url_present' => is_string($redirectUrl) && $redirectUrl !== '',
+            'redirect_host' => $redirectHost,
+            'expected_redirect_host' => $expectedHost,
+            'redirect_path_valid' => $redirectPathIsSnap,
+        ];
+
+        if ($providerStatus >= 500) {
+            Log::warning('Midtrans SNAP payment response is uncertain.', $diagnostics + [
+                'reason' => 'provider_http_error',
+            ]);
+            $order->payments()->firstOrFail()->update(['status' => 'provider_unknown']);
+
+            return response()->json([
+                'message' => 'Midtrans belum mengonfirmasi status pembayaran. Periksa riwayat pesanan sebelum mencoba lagi.',
+                'order_number' => $order->order_number,
+            ], 502);
+        }
+
+        if ($providerResponse->successful()) {
+            Log::warning('Midtrans SNAP response did not contain a valid payment URL.', $diagnostics + [
+                'reason' => 'invalid_snap_response',
+            ]);
+            $order->payments()->firstOrFail()->update(['status' => 'provider_unknown']);
+
+            return response()->json([
+                'message' => 'Midtrans merespons tetapi SiToko.id tidak menerima link pembayaran yang valid. Periksa riwayat pesanan sebelum mencoba lagi.',
+                'order_number' => $order->order_number,
+            ], 502);
+        }
+
+        $httpStatus = $providerResponse->status();
+        $errorMessages = $providerResponse->json('error_messages', []);
+        Log::warning('Midtrans SNAP payment request was rejected.', [
+            'order_number' => $order->order_number,
+            'http_status' => $httpStatus,
+            'midtrans_status_code' => $providerResponse->json('status_code'),
+            'error_message_count' => is_array($errorMessages) ? count($errorMessages) : 0,
+        ]);
+
+        $this->cancelUnpaidOrder($order);
+
+        $message = match ($httpStatus) {
+            401, 403 => 'Midtrans menolak Server Key. Pastikan key aktif dan cocok dengan lingkungan Sandbox yang dipilih.',
+            400 => 'Midtrans menolak detail transaksi. Periksa kembali data transaksi dan dashboard Midtrans.',
+            default => "Midtrans menolak pembuatan pembayaran (HTTP {$httpStatus}). Periksa konfigurasi dan dashboard Midtrans.",
+        };
+
+        return response()->json([
+            'message' => $message,
+        ], 502);
+    }
+
+    public function cancel(Request $request, int $orderId): JsonResponse
+    {
+        $userId = $request->user()->id;
+        abort_unless(
+            Order::query()->whereKey($orderId)->where('user_id', $userId)->exists(),
+            404
+        );
+
+        $cancelled = DB::transaction(function () use ($orderId, $userId): bool {
+            $payment = Payment::query()
+                ->where('order_id', $orderId)
+                ->latest('id')
+                ->lockForUpdate()
+                ->first();
+
+            $order = Order::query()
+                ->whereKey($orderId)
+                ->where('user_id', $userId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if (
+                $order->status !== 'pending'
+                || $order->payment_status !== 'pending'
+                || $payment?->status !== 'pending'
+            ) {
+                return false;
+            }
+
+            $this->cancelLockedOrder($order);
+
+            return true;
+        });
+
+        if (! $cancelled) {
+            return response()->json([
+                'message' => 'Pesanan tidak dapat dibatalkan karena status pembayaran sudah berubah.',
+            ], 409);
+        }
+
+        return response()->json(['message' => 'Pesanan berhasil dibatalkan.']);
+    }
+
+    private function attachPaymentActionData(Order $order): void
+    {
+        $payment = $order->payments->first(
+            fn (Payment $payment) => $payment->status === 'pending'
+        );
+        $providerResponse = $payment?->provider_response;
+        $redirectUrl = is_array($providerResponse)
+            ? ($providerResponse['redirect_url'] ?? null)
+            : null;
+        $host = is_string($redirectUrl) ? parse_url($redirectUrl, PHP_URL_HOST) : null;
+        $path = is_string($redirectUrl) ? parse_url($redirectUrl, PHP_URL_PATH) : null;
+        $isMidtransSnapUrl = is_string($redirectUrl)
+            && parse_url($redirectUrl, PHP_URL_SCHEME) === 'https'
+            && in_array($host, ['app.midtrans.com', 'app.sandbox.midtrans.com'], true)
+            && is_string($path)
+            && str_starts_with($path, '/snap/')
+            && strlen($path) > strlen('/snap/');
+        $canCancel = $order->status === 'pending'
+            && $order->payment_status === 'pending'
+            && $payment?->status === 'pending';
+        $canContinuePayment = $canCancel
+            && $payment->expired_at?->isFuture()
+            && $isMidtransSnapUrl;
+
+        $order->setAttribute('can_cancel', $canCancel);
+        $order->setAttribute('payment_url', $canContinuePayment ? $redirectUrl : null);
+        $order->setAttribute('payment_expires_at', $payment?->expired_at);
+    }
+
+    private function cancelUnpaidOrder(Order $order): void
+    {
+        DB::transaction(function () use ($order) {
+            $lockedOrder = Order::query()->lockForUpdate()->findOrFail($order->id);
+            $this->cancelLockedOrder($lockedOrder);
+        });
+    }
+
+    private function cancelLockedOrder(Order $order): void
+    {
+        if ($order->payment_status === 'paid' || $order->status === 'cancelled') {
+            return;
+        }
+
+        $order->load('sellerOrders.items.listing.productDetail');
+        foreach ($order->sellerOrders as $sellerOrder) {
+            foreach ($sellerOrder->items as $item) {
+                if ($item->listing?->type === 'product' && $item->listing->productDetail) {
+                    $variantId = $item->attributes['variant_id'] ?? null;
+                    if ($variantId) {
+                        $variant = ListingVariant::query()
+                            ->where('listing_id', $item->listing_id)
+                            ->lockForUpdate()
+                            ->find($variantId);
+                        $variant?->increment('stock', $item->quantity);
+                    }
+                    $item->listing->productDetail()->increment('stock', $item->quantity);
+                }
+            }
+            $sellerOrder->update(['status' => 'cancelled']);
+        }
+
+        $order->payments()->update(['status' => 'failed']);
+        $order->update([
+            'status' => 'cancelled',
+            'payment_status' => 'failed',
+        ]);
+    }
+
+    public function midtransNotification(Request $request, MidtransService $midtrans, SellerWalletService $wallets): JsonResponse
+    {
+        $payload = $request->all();
+        if (! $midtrans->notificationSignatureIsValid($payload)) {
+            return response()->json(['message' => 'Signature not valid.'], 403);
+        }
+
+        $orderNumber = $payload['order_id'] ?? null;
+        $payment = is_string($orderNumber)
+            ? Payment::query()
+                ->where('provider', 'midtrans')
+                ->whereHas('order', fn ($query) => $query->where('order_number', $orderNumber))
+                ->first()
+            : null;
+        if (! $payment) {
+            return response()->json(['message' => 'Payment not found.'], 404);
+        }
+
+        if (abs((float) ($payload['gross_amount'] ?? 0) - (float) $payment->amount) >= 0.01) {
+            return response()->json(['message' => 'Payment amount mismatch.'], 422);
+        }
+
+        $transactionId = (string) ($payload['transaction_id'] ?? '');
+        $statusCode = (string) ($payload['status_code'] ?? '');
+        $transactionStatus = (string) ($payload['transaction_status'] ?? '');
+        $eventId = hash('sha256', implode('|', [
+            $orderNumber,
+            $transactionId,
+            $statusCode,
+            $transactionStatus,
+            (string) ($payload['gross_amount'] ?? ''),
+        ]));
+
+        DB::transaction(function () use ($payload, $payment, $eventId, $wallets) {
+            $payment = Payment::query()->lockForUpdate()->findOrFail($payment->id);
+            $event = PaymentWebhookEvent::query()->firstOrCreate(
+                ['provider' => 'midtrans', 'event_id' => $eventId],
+                [
+                    'payment_id' => $payment->id,
+                    'event_type' => $payload['transaction_status'] ?? null,
+                    'signature_verified' => true,
+                    'processing_status' => 'received',
+                    'payload' => array_intersect_key($payload, array_flip([
+                        'order_id', 'transaction_id', 'transaction_status', 'status_code',
+                        'gross_amount', 'payment_type', 'fraud_status',
+                    ])),
+                ]
+            );
+
+            if ($event->wasRecentlyCreated) {
+                $order = Order::query()->lockForUpdate()->findOrFail($payment->order_id);
+                $transactionStatus = $payload['transaction_status'] ?? '';
+                $isPaid = $transactionStatus === 'settlement'
+                    || ($transactionStatus === 'capture' && ($payload['fraud_status'] ?? '') === 'accept');
+
+                if ($isPaid && ($payment->status === 'failed' || $order->status === 'cancelled')) {
+                    $payment->update([
+                        'status' => 'paid',
+                        'provider_reference' => (string) ($payload['transaction_id'] ?? $payment->provider_reference),
+                        'payment_method' => $payload['payment_type'] ?? $payment->payment_method,
+                        'paid_at' => now(),
+                    ]);
+                    $order->update(['payment_status' => 'paid']);
+
+                    $refundReason = 'Pembayaran terkonfirmasi setelah pesanan dibatalkan; perlu pengembalian manual.';
+                    if (! Refund::query()
+                        ->where('payment_id', $payment->id)
+                        ->where('reason', $refundReason)
+                        ->exists()) {
+                        Refund::query()->create([
+                            'order_id' => $order->id,
+                            'payment_id' => $payment->id,
+                            'refund_number' => 'RF-'.strtoupper(Str::random(16)),
+                            'amount' => $payment->amount,
+                            'currency' => $payment->currency,
+                            'reason' => $refundReason,
+                            'status' => 'pending',
+                        ]);
+                    }
+
+                    $event->update([
+                        'processing_status' => 'manual_review',
+                        'processing_error' => $refundReason,
+                        'processed_at' => now(),
+                    ]);
+                } elseif ($isPaid) {
+                    $payment->update([
+                        'status' => 'paid',
+                        'provider_reference' => (string) ($payload['transaction_id'] ?? $payment->provider_reference),
+                        'payment_method' => $payload['payment_type'] ?? $payment->payment_method,
+                        'paid_at' => now(),
+                    ]);
+                    $order->update(['payment_status' => 'paid']);
+                    $order->load('sellerOrders.commission', 'sellerOrders.order');
+                    foreach ($order->sellerOrders as $sellerOrder) {
+                        $wallets->creditCompletedOrder($sellerOrder);
+                    }
+                } elseif (in_array($transactionStatus, ['deny', 'cancel', 'expire'], true)
+                    && $payment->status !== 'paid') {
+                    $payment->update(['status' => 'failed']);
+                    $this->cancelLockedOrder($order);
+                }
+
+                $event->update([
+                    'processing_status' => 'processed',
+                    'processed_at' => now(),
+                ]);
+            }
+        });
+
+        return response()->json(['message' => 'Notification processed.']);
+    }
+
+    public function sellerOrders(Request $request): JsonResponse
+    {
+        $shop = $request->user()->shop;
+        if (! $shop) {
+            return response()->json(['message' => 'Toko belum tersedia.', 'data' => []], 404);
+        }
+
+        $orders = SellerOrder::query()
+            ->where('shop_id', $shop->id)
+            ->with(['order.user:id,name,email', 'items', 'shipments', 'statusHistories'])
+            ->latest()
+            ->paginate(20);
+
+        return response()->json($orders);
+    }
+
+    public function updateSellerStatus(
+        Request $request,
+        int $sellerOrderId,
+        SellerWalletService $wallets
+    ): JsonResponse {
+        $shop = $request->user()->shop;
+        if (! $shop?->isAvailable()) {
+            abort(403, 'Toko tidak aktif atau sedang ditangguhkan.');
+        }
+
+        $validated = $request->validate([
+            'status' => ['required', 'in:processing,shipped,completed,cancelled'],
+            'tracking_number' => ['nullable', 'string', 'max:100'],
+            'carrier' => ['nullable', 'string', 'max:100'],
+            'note' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $sellerOrder = DB::transaction(function () use ($sellerOrderId, $shop, $validated, $wallets) {
+            $lockedShop = Shop::query()->lockForUpdate()->find($shop->id);
+            if (! $lockedShop?->isAvailable()) {
+                abort(403, 'Toko tidak aktif atau sedang ditangguhkan.');
+            }
+
+            $sellerOrder = SellerOrder::query()
+                ->whereKey($sellerOrderId)
+                ->where('shop_id', $shop->id)
+                ->with(['order', 'commission'])
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if (
+                in_array($validated['status'], ['processing', 'shipped', 'completed'], true)
+                && $sellerOrder->order?->payment_status !== 'paid'
+            ) {
+                abort(422, 'Pesanan hanya dapat diproses setelah pembayaran terkonfirmasi.');
+            }
+
+            if ($sellerOrder->status === 'completed' && $validated['status'] !== 'completed') {
+                abort(422, 'Pesanan selesai tidak dapat dibuka kembali melalui perubahan status.');
+            }
+
+            $oldStatus = $sellerOrder->status;
+            $sellerOrder->update(['status' => $validated['status']]);
+            SellerOrderStatusHistory::create([
+                'seller_order_id' => $sellerOrder->id,
+                'old_status' => $oldStatus,
+                'new_status' => $validated['status'],
+                'note' => $validated['note'] ?? null,
+            ]);
+
+            if ($validated['status'] === 'shipped') {
+                $sellerOrder->shipments()->create([
+                    'carrier' => $validated['carrier'] ?? null,
+                    'tracking_number' => $validated['tracking_number'] ?? null,
+                    'status' => 'shipped',
+                    'shipped_at' => now(),
+                ]);
+            }
+
+            if ($validated['status'] === 'completed') {
+                $sellerOrder->shipments()->update(['status' => 'delivered', 'delivered_at' => now()]);
+                $wallets->creditCompletedOrder($sellerOrder);
+            }
+
+            return $sellerOrder;
+        });
+
+        return response()->json([
+            'message' => 'Status pesanan berhasil diperbarui.',
+            'order' => $sellerOrder->fresh(['items', 'shipments', 'statusHistories']),
+        ]);
+    }
+}

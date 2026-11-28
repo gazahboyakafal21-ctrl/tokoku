@@ -1,0 +1,27 @@
+export const orderStatusLabels = {
+  awaiting_payment: 'Menunggu pembayaran',
+  processing: 'Diproses',
+  shipped: 'Dikirim',
+  completed: 'Selesai',
+  cancelled: 'Dibatalkan',
+}
+
+export function getOrderStatus(order) {
+  const sellerOrders = order.seller_orders || []
+
+  if (
+    order.status === 'cancelled'
+    || order.payment_status === 'failed'
+    || (sellerOrders.length > 0 && sellerOrders.every(({ status }) => status === 'cancelled'))
+  ) {
+    return 'cancelled'
+  }
+
+  if (order.payment_status !== 'paid') return 'awaiting_payment'
+  if (sellerOrders.length > 0 && sellerOrders.every(({ status }) => status === 'completed')) {
+    return 'completed'
+  }
+  if (sellerOrders.some(({ status }) => status === 'shipped')) return 'shipped'
+
+  return 'processing'
+}
