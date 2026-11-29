@@ -1,4 +1,3 @@
-
 <?php
 
 use Illuminate\Database\Migrations\Migration;
@@ -10,19 +9,61 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('categories', function (Blueprint $table) {
-            $table->foreignId('parent_id')
-                ->nullable()
-                ->constrained('categories')
-                ->restrictOnDelete();
+            if (! Schema::hasColumn('categories', 'parent_id')) {
+                $table->foreignId('parent_id')->nullable();
+            }
 
-            $table->string('name', 100);
-            $table->string('slug', 120)->unique();
-            $table->string('type', 20);
-            $table->text('description')->nullable();
-            $table->string('image')->nullable();
-            $table->boolean('is_active')->default(true);
-            $table->unsignedInteger('sort_order')->default(0);
+            if (! Schema::hasColumn('categories', 'name')) {
+                $table->string('name', 100);
+            }
+
+            if (! Schema::hasColumn('categories', 'slug')) {
+                $table->string('slug', 120);
+            }
+
+            if (! Schema::hasColumn('categories', 'type')) {
+                $table->string('type', 20);
+            }
+
+            if (! Schema::hasColumn('categories', 'description')) {
+                $table->text('description')->nullable();
+            }
+
+            if (! Schema::hasColumn('categories', 'image')) {
+                $table->string('image')->nullable();
+            }
+
+            if (! Schema::hasColumn('categories', 'is_active')) {
+                $table->boolean('is_active')->default(true);
+            }
+
+            if (! Schema::hasColumn('categories', 'sort_order')) {
+                $table->unsignedInteger('sort_order')->default(0);
+            }
         });
+
+        if (! Schema::hasIndex('categories', ['slug'], 'unique')) {
+            Schema::table('categories', function (Blueprint $table) {
+                $table->unique('slug');
+            });
+        }
+
+        $hasParentForeignKey = collect(
+            Schema::getForeignKeys('categories')
+        )->contains(
+            fn (array $foreignKey) =>
+                in_array('parent_id', $foreignKey['columns'] ?? [], true)
+                && ($foreignKey['foreign_table'] ?? null) === 'categories'
+        );
+
+        if (! $hasParentForeignKey) {
+            Schema::table('categories', function (Blueprint $table) {
+                $table->foreign('parent_id')
+                    ->references('id')
+                    ->on('categories')
+                    ->restrictOnDelete();
+            });
+        }
     }
 
     public function down(): void

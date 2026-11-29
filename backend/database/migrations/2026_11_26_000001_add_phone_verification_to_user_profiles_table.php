@@ -8,13 +8,17 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::table('user_profiles', function (Blueprint $table) {
-            $table->timestamp('phone_verified_at')
-                ->nullable()
-                ->after('phone');
+        if (!Schema::hasColumn('user_profiles', 'phone_verified_at')) {
+            Schema::table('user_profiles', function (Blueprint $table) {
+                $table->timestamp('phone_verified_at')->nullable()->after('phone');
+            });
+        }
 
-            $table->unique('phone', 'user_profiles_phone_unique');
-        });
+        if (!Schema::hasIndex('user_profiles', ['phone'], 'unique')) {
+            Schema::table('user_profiles', function (Blueprint $table) {
+                $table->unique('phone', 'user_profiles_phone_unique');
+            });
+        }
     }
 
     public function down(): void

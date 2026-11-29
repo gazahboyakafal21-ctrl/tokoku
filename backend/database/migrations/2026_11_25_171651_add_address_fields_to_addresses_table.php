@@ -1,4 +1,3 @@
-
 <?php
 
 use Illuminate\Database\Migrations\Migration;
@@ -10,21 +9,67 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('addresses', function (Blueprint $table) {
-            $table->foreignId('user_id')
-                ->constrained('users')
-                ->cascadeOnDelete();
+            if (! Schema::hasColumn('addresses', 'user_id')) {
+                $table->foreignId('user_id');
+            }
 
-            $table->string('label', 50);
-            $table->string('recipient_name', 100);
-            $table->string('phone', 20);
-            $table->string('province', 100);
-            $table->string('city', 100);
-            $table->string('district', 100);
-            $table->string('subdistrict', 100);
-            $table->string('postal_code', 10);
-            $table->text('address_line');
-            $table->boolean('is_default')->default(false);
+            if (! Schema::hasColumn('addresses', 'label')) {
+                $table->string('label', 50);
+            }
+
+            if (! Schema::hasColumn('addresses', 'recipient_name')) {
+                $table->string('recipient_name', 100);
+            }
+
+            if (! Schema::hasColumn('addresses', 'phone')) {
+                $table->string('phone', 20);
+            }
+
+            if (! Schema::hasColumn('addresses', 'province')) {
+                $table->string('province', 100);
+            }
+
+            if (! Schema::hasColumn('addresses', 'city')) {
+                $table->string('city', 100);
+            }
+
+            if (! Schema::hasColumn('addresses', 'district')) {
+                $table->string('district', 100);
+            }
+
+            if (! Schema::hasColumn('addresses', 'subdistrict')) {
+                $table->string('subdistrict', 100);
+            }
+
+            if (! Schema::hasColumn('addresses', 'postal_code')) {
+                $table->string('postal_code', 10);
+            }
+
+            if (! Schema::hasColumn('addresses', 'address_line')) {
+                $table->text('address_line');
+            }
+
+            if (! Schema::hasColumn('addresses', 'is_default')) {
+                $table->boolean('is_default')->default(false);
+            }
         });
+
+        $hasUserForeignKey = collect(
+            Schema::getForeignKeys('addresses')
+        )->contains(
+            fn (array $foreignKey) =>
+                in_array('user_id', $foreignKey['columns'] ?? [], true)
+                && ($foreignKey['foreign_table'] ?? null) === 'users'
+        );
+
+        if (! $hasUserForeignKey) {
+            Schema::table('addresses', function (Blueprint $table) {
+                $table->foreign('user_id')
+                    ->references('id')
+                    ->on('users')
+                    ->cascadeOnDelete();
+            });
+        }
     }
 
     public function down(): void
