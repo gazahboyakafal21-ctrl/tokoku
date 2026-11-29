@@ -128,6 +128,21 @@ export default function AuthPage() {
     })
   }
 
+  const resendRegistrationOtp = () => {
+    execute(async () => {
+      const response = await api.post('/registration/resend-email', {
+        email: form.email,
+      })
+
+      if (response.data.challenge_id) {
+        setChallengeId(response.data.challenge_id)
+        setForm((previous) => ({ ...previous, code: '' }))
+      }
+
+      setMessage(response.data.message)
+    })
+  }
+
   const handleLogin = (event) => {
     event.preventDefault()
 
@@ -138,6 +153,14 @@ export default function AuthPage() {
           password: form.password,
           channel: 'email',
         })
+
+        if (response.data.next_step === 'verify_registration_email') {
+          setChallengeId(response.data.challenge_id || '')
+          setForm((previous) => ({ ...previous, code: '' }))
+          setStep('register_email_otp')
+          setMessage(response.data.message)
+          return
+        }
 
         setChallengeId(response.data.challenge_id)
         setForm((previous) => ({ ...previous, code: '' }))
@@ -550,6 +573,17 @@ export default function AuthPage() {
                 Kode berlaku selama 5 menit. Jangan bagikan kode ini kepada siapa pun.
               </small>
             </label>
+          )}
+
+          {step === 'register_email_otp' && (
+            <button
+              className="auth-resend-button"
+              type="button"
+              onClick={resendRegistrationOtp}
+              disabled={loading}
+            >
+              {loading ? 'Memproses...' : 'Kirim ulang kode OTP'}
+            </button>
           )}
 
           {error && <div className="auth-error">{error}</div>}

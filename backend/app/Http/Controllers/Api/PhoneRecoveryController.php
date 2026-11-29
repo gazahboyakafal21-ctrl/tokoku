@@ -207,14 +207,14 @@ class PhoneRecoveryController extends Controller
             $profile = $lockedUser->profile()->lockForUpdate()->firstOrNew();
             $profile->forceFill([
                 'phone' => $newPhone,
-                'phone_verified_at' => now(),
+                'phone_verified_at' => null,
             ])->save();
         });
 
         return response()->json([
             'message' => 'Nomor HP kontak berhasil diperbarui.',
             'phone' => $newPhone,
-            'phone_verified' => true,
+            'phone_verified' => false,
             'next_step' => 'login',
         ]);
     }

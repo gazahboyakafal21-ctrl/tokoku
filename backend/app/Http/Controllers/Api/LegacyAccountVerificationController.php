@@ -113,13 +113,6 @@ class LegacyAccountVerificationController extends Controller
                 ])->save();
             }
 
-            $profile = $lockedUser->profile()->lockForUpdate()->first();
-            if ($profile?->phone) {
-                $profile->forceFill([
-                    'phone_verified_at' => now(),
-                ])->save();
-            }
-
             if ($lockedUser->status === 'pending_verification') {
                 $lockedUser->forceFill([
                     'status' => 'active',
@@ -131,7 +124,7 @@ class LegacyAccountVerificationController extends Controller
             'message' => 'Email akun lama berhasil diverifikasi.',
             'email_verified' => true,
             'email_challenge_id' => $challenge->id,
-            'phone_verified' => $user->profile?->phone !== null,
+            'phone_verified' => false,
             'account_status' => 'active',
             'next_step' => 'login',
             'token' => null,

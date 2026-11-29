@@ -145,7 +145,7 @@ class ProfileController extends Controller
         $profile = $user->profile()->firstOrNew();
         $profile->fill([
             'phone' => $normalized,
-            'phone_verified_at' => now(),
+            'phone_verified_at' => null,
         ]);
         $profile->save();
 

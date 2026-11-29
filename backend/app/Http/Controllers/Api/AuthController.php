@@ -49,6 +49,49 @@ class AuthController extends Controller
             ], 403);
         }
 
+        if (
+            $user->status === 'pending_verification' &&
+            ! $user->email_verified_at
+        ) {
+            try {
+                $challenge = $otpService->issueAndSend(
+                    userId: $user->id,
+                    purpose: 'registration',
+                    channel: 'email',
+                    destination: $user->email,
+                    delivery: $delivery
+                );
+
+                return response()->json([
+                    'message' => 'Akun belum diverifikasi. Kode OTP registrasi telah dikirim ke email.',
+                    'challenge_id' => $challenge->id,
+                    'next_step' => 'verify_registration_email',
+                    'account_status' => 'pending_verification',
+                    'token' => null,
+                ]);
+            } catch (Throwable $exception) {
+                $reason = strtolower($exception->getMessage());
+
+                if (
+                    str_contains($reason, 'cooldown') ||
+                    str_contains($reason, 'resend') ||
+                    str_contains($reason, 'tunggu') ||
+                    str_contains($reason, '60 detik')
+                ) {
+                    return response()->json([
+                        'message' => 'Kode OTP baru saja dikirim. Tunggu 60 detik sebelum meminta kode berikutnya.',
+                        'next_step' => 'verify_registration_email',
+                    ], 429);
+                }
+
+                report($exception);
+
+                return response()->json([
+                    'message' => 'OTP belum dapat dikirim. Silakan coba kembali nanti.',
+                ], 503);
+            }
+        }
+
         if ($user->status !== 'active') {
             return response()->json([
                 'message' => 'Akun belum aktif atau belum menyelesaikan verifikasi.',

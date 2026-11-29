@@ -99,6 +99,62 @@ class RegistrationController extends Controller
         }
     }
 
+    public function resendEmail(
+        Request $request,
+        OtpService $otpService,
+        OtpDeliveryService $delivery
+    ): JsonResponse {
+        $validated = $request->validate([
+            'email' => ['required', 'email', 'max:255'],
+        ]);
+
+        $user = User::query()
+            ->where('email', strtolower(trim($validated['email'])))
+            ->where('status', 'pending_verification')
+            ->whereNull('email_verified_at')
+            ->first();
+
+        if (! $user) {
+            return response()->json([
+                'message' => 'Jika akun masih membutuhkan verifikasi, kode akan dikirim ke email terdaftar.',
+            ], 202);
+        }
+
+        try {
+            $challenge = $otpService->issueAndSend(
+                userId: $user->id,
+                purpose: 'registration',
+                channel: 'email',
+                destination: $user->email,
+                delivery: $delivery
+            );
+
+            return response()->json([
+                'message' => 'Kode OTP baru telah dikirim. Periksa kotak masuk dan folder Spam.',
+                'challenge_id' => $challenge->id,
+            ]);
+        } catch (Throwable $exception) {
+            $reason = strtolower($exception->getMessage());
+
+            if (
+                str_contains($reason, 'cooldown') ||
+                str_contains($reason, 'resend') ||
+                str_contains($reason, 'tunggu') ||
+                str_contains($reason, '60 detik')
+            ) {
+                return response()->json([
+                    'message' => 'Mohon tunggu 60 detik sebelum meminta kode OTP baru.',
+                ], 429);
+            }
+
+            report($exception);
+
+            return response()->json([
+                'message' => 'OTP belum dapat dikirim. Periksa konfigurasi email atau coba kembali nanti.',
+            ], 503);
+        }
+    }
+
     public function verifyEmail(Request $request, OtpService $otpService): JsonResponse
     {
         $validated = $request->validate([
@@ -137,9 +193,11 @@ class RegistrationController extends Controller
 
         if ($user->email_verified_at) {
             return response()->json([
-                'message' => 'Email sudah diverifikasi.',
-                'next_step' => 'verify_phone',
-            ]);
+                'message' => 'Email sudah diverifikasi. Silakan login.',
+                'email_verified' => true,
+                'phone_verified' => false,
+                'next_step' => 'login',
+            ], 409);
         }
 
         $result = $otpService->verify(
@@ -159,13 +217,6 @@ class RegistrationController extends Controller
             'email_verified_at' => now(),
         ])->save();
 
-        $profile = $user->profile;
-        if ($profile) {
-            $profile->forceFill([
-                'phone_verified_at' => now(),
-            ])->save();
-        }
-
         if ($user->status === 'pending_verification') {
             $user->forceFill([
                 'status' => 'active',
@@ -177,7 +228,7 @@ class RegistrationController extends Controller
         return response()->json([
             'message' => 'Email berhasil diverifikasi.',
             'email_verified' => true,
-            'phone_verified' => true,
+            'phone_verified' => false,
             'account_status' => 'active',
             'next_step' => 'authenticated',
             'user' => $user->fresh(),

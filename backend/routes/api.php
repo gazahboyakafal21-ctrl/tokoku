@@ -26,6 +26,7 @@ use Illuminate\Support\Facades\Route;
 
 Route::post('/register', [RegistrationController::class, 'register'])->middleware('throttle:5,1');
 Route::post('/registration/verify-email', [RegistrationController::class, 'verifyEmail'])->middleware('throttle:10,1');
+Route::post('/registration/resend-email', [RegistrationController::class, 'resendEmail'])->middleware('throttle:5,1');
 Route::post('/account/verify-email/request', [LegacyAccountVerificationController::class, 'requestEmail'])->middleware('throttle:5,1');
 Route::post('/account/verify-email/confirm', [LegacyAccountVerificationController::class, 'confirmEmail'])->middleware('throttle:10,1');
 Route::post('/phone-recovery/email/request', [PhoneRecoveryController::class, 'requestEmail'])->middleware('throttle:5,1');
