@@ -390,6 +390,7 @@
   border-color: #315fd5;
   background: #315fd5;
   color: white;
+  text-decoration: none;
 }
 
 .order-pay-button:hover {

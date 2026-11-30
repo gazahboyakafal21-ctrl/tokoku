@@ -295,38 +295,46 @@ export default function OrdersPage() {
                   {order.displayStatus === 'awaiting_payment' && (() => {
                     const { canCancel, expired, paymentUrl } = getPaymentActions(order)
 
-                    if (!canCancel) return null
+                    if (order.payment_status !== 'pending' || order.status !== 'pending') {
+                      return null
+                    }
 
                     return (
                       <div className="order-payment-actions">
                         <div className="order-payment-note" role="status">
                           {expired
-                            ? 'Tautan pembayaran sudah kedaluwarsa. Pesanan masih dapat dibatalkan.'
-                            : !paymentUrl
-                              ? 'Tautan pembayaran belum tersedia. Muat ulang atau hubungi bantuan.' 
-                              : 'Selesaikan pembayaran sebelum tautan kedaluwarsa.'}
+                            ? 'Batas waktu pembayaran eksternal telah berakhir. Kamu tetap dapat melihat halaman pembayaran SiTOKO.'
+                            : 'Buka kembali halaman pembayaran SiTOKO untuk melihat instruksi dan metode pembayaran pesanan.'}
                         </div>
                         <div className="order-payment-buttons">
+                          <Link
+                            to={`/payment/${order.id}`}
+                            className="order-pay-button"
+                          >
+                            <CreditCard size={16} /> Kembali ke pembayaran
+                          </Link>
                           {paymentUrl && (
                             <button
                               type="button"
                               className="order-pay-button"
                               onClick={() => window.location.assign(paymentUrl)}
                             >
-                              <CreditCard size={16} /> Lanjut pembayaran
+                              <CreditCard size={16} /> Bayar dengan Midtrans
                             </button>
                           )}
-                          <button
-                            type="button"
-                            className="order-cancel-button"
-                            onClick={() => cancelOrder(order)}
-                            disabled={cancellingOrderId === order.id}
-                          >
-                            {cancellingOrderId === order.id
-                              ? <LoaderCircle className="orders-spinner" size={16} />
-                              : <Ban size={16} />}
-                            {cancellingOrderId === order.id ? 'Membatalkan...' : 'Batalkan pesanan'}
-                          </button>
+                          {canCancel && (
+                            <button
+                              type="button"
+                              className="order-cancel-button"
+                              onClick={() => cancelOrder(order)}
+                              disabled={cancellingOrderId === order.id}
+                            >
+                              {cancellingOrderId === order.id
+                                ? <LoaderCircle className="orders-spinner" size={16} />
+                                : <Ban size={16} />}
+                              {cancellingOrderId === order.id ? 'Membatalkan...' : 'Batalkan pesanan'}
+                            </button>
+                          )}
                         </div>
                       </div>
                     )
