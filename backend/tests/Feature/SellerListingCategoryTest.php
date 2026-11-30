@@ -40,13 +40,15 @@ class SellerListingCategoryTest extends TestCase
 
     private function category(string $type, string $slug): Category
     {
-        return Category::query()->create([
-            'name' => ucfirst($slug),
-            'slug' => $slug,
-            'type' => $type,
-            'is_active' => true,
-            'sort_order' => 1,
-        ]);
+        return Category::query()->firstOrCreate(
+            ['slug' => $slug],
+            [
+                'name' => ucfirst($slug),
+                'type' => $type,
+                'is_active' => true,
+                'sort_order' => 1,
+            ]
+        );
     }
 
     public function test_product_cannot_be_created_with_service_category(): void

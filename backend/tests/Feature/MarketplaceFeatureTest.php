@@ -107,13 +107,15 @@ class MarketplaceFeatureTest extends TestCase
             'address_line' => 'Jl. Test No. 1',
         ]);
 
-        $category = Category::create([
-            'name' => 'Elektronik',
-            'slug' => 'electronics',
-            'type' => 'product',
-            'is_active' => true,
-            'sort_order' => 1,
-        ]);
+        $category = Category::query()->firstOrCreate(
+            ['slug' => 'electronics'],
+            [
+                'name' => 'Elektronik',
+                'type' => 'product',
+                'is_active' => true,
+                'sort_order' => 10,
+            ]
+        );
 
         return [$user, $shop, $category];
     }
@@ -881,13 +883,15 @@ class MarketplaceFeatureTest extends TestCase
             ], 201),
         ]);
         [$seller, $shop, $electronics] = $this->activeSeller();
-        $fashion = Category::query()->create([
-            'name' => 'Fashion',
-            'slug' => 'fashion',
-            'type' => 'product',
-            'is_active' => true,
-            'sort_order' => 20,
-        ]);
+        $fashion = Category::query()->firstOrCreate(
+            ['slug' => 'fashion'],
+            [
+                'name' => 'Fashion',
+                'type' => 'product',
+                'is_active' => true,
+                'sort_order' => 20,
+            ]
+        );
 
         $this->actingAs($seller, 'sanctum')
             ->postJson('/api/seller/listings', [
