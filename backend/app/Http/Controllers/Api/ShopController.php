@@ -7,6 +7,7 @@ use App\Models\SellerPayoutAccount;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -247,15 +248,30 @@ class ShopController extends Controller
 
     public function updatePayoutAccount(Request $request): JsonResponse
     {
-        $validated = $request->validate([
-            'bank_code' => ['required', 'string', Rule::in(self::PAYOUT_DESTINATION_CODES)],
-            'account_holder' => ['required', 'string', 'max:100'],
-            'account_number' => $this->payoutAccountNumberRules($request->input('bank_code')),
-        ]);
         $shop = $request->user()->shop;
 
         if (! $shop) {
             return response()->json(['message' => 'Toko belum tersedia.'], 404);
+        }
+
+        $hasExistingAccount = $shop->payoutAccount()->exists();
+
+        $validated = $request->validate([
+            'bank_code' => ['required', 'string', Rule::in(self::PAYOUT_DESTINATION_CODES)],
+            'account_holder' => ['required', 'string', 'max:100'],
+            'account_number' => $this->payoutAccountNumberRules($request->input('bank_code')),
+            'current_password' => $hasExistingAccount
+                ? ['required', 'string']
+                : ['nullable', 'string'],
+        ]);
+
+        if (
+            $hasExistingAccount &&
+            ! Hash::check($validated['current_password'], $request->user()->password)
+        ) {
+            throw ValidationException::withMessages([
+                'current_password' => ['Password akun tidak sesuai.'],
+            ]);
         }
 
         $shop->payoutAccount()->updateOrCreate(
@@ -268,7 +284,7 @@ class ShopController extends Controller
         );
 
         return response()->json([
-            'message' => 'Rekening pencairan berhasil diperbarui.',
+            'message' => 'Rekening pencairan berhasil disimpan.',
             'payout_account' => $this->maskedPayoutAccount($shop->payoutAccount()->firstOrFail()),
         ]);
     }

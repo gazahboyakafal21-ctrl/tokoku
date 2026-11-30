@@ -779,12 +779,26 @@ class MarketplaceFeatureTest extends TestCase
             ->assertJsonPath('payout_account.bank_code', 'gopay')
             ->assertJsonPath('payout_account.masked_account_number', '********7890');
 
+        $replacement = [
+            'bank_code' => 'ovo',
+            'account_holder' => 'Pemilik OVO',
+            'account_number' => '6281234567890',
+        ];
+
         $this->actingAs($seller, 'sanctum')
-            ->putJson($url, [
-                'bank_code' => 'ovo',
-                'account_holder' => 'Pemilik OVO',
-                'account_number' => '6281234567890',
-            ])
+            ->putJson($url, $replacement)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('current_password');
+
+        $this->actingAs($seller, 'sanctum')
+            ->putJson($url, [...$replacement, 'current_password' => 'password-salah'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('current_password');
+
+        $this->assertSame('081234567890', $shop->payoutAccount->fresh()->account_number);
+
+        $this->actingAs($seller, 'sanctum')
+            ->putJson($url, [...$replacement, 'current_password' => 'password'])
             ->assertOk()
             ->assertJsonPath('payout_account.bank_code', 'ovo')
             ->assertJsonPath('payout_account.masked_account_number', '*********7890');
@@ -794,6 +808,7 @@ class MarketplaceFeatureTest extends TestCase
                 'bank_code' => 'ovo',
                 'account_holder' => 'Pemilik OVO',
                 'account_number' => '1234567890',
+                'current_password' => 'password',
             ])
             ->assertUnprocessable()
             ->assertJsonValidationErrors('account_number');

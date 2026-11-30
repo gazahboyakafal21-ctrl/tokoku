@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   Store,
@@ -41,9 +41,12 @@ function SellerDashboardPage() {
     bank_code: 'bca',
     account_holder: '',
     account_number: '',
+    current_password: '',
   })
   const [payoutMessage, setPayoutMessage] = useState('')
   const [savingPayoutAccount, setSavingPayoutAccount] = useState(false)
+  const [editingPayoutAccount, setEditingPayoutAccount] = useState(false)
+  const payoutSubmissionRef = useRef('')
   const [editingDetails, setEditingDetails] = useState(false)
   const [savingDetails, setSavingDetails] = useState(false)
   const [detailsError, setDetailsError] = useState('')
@@ -134,6 +137,73 @@ function SellerDashboardPage() {
       })
   }, [navigate, refreshInsights])
 
+  useEffect(() => {
+    if (!shop || (payoutAccount && !editingPayoutAccount) || savingPayoutAccount) {
+      return undefined
+    }
+
+    const accountNumber = payoutForm.account_number.trim()
+    const accountHolder = payoutForm.account_holder.trim()
+    const ewallet = ['gopay', 'ovo'].includes(payoutForm.bank_code)
+    const validAccountNumber = ewallet
+      ? /^(?:62|08)[0-9]{7,12}$/.test(accountNumber)
+      : /^[0-9]{6,30}$/.test(accountNumber)
+
+    if (
+      !payoutForm.bank_code ||
+      !accountHolder ||
+      !validAccountNumber ||
+      (payoutAccount && !payoutForm.current_password)
+    ) {
+      return undefined
+    }
+
+    const payload = {
+      bank_code: payoutForm.bank_code,
+      account_holder: accountHolder,
+      account_number: accountNumber,
+      ...(payoutAccount ? { current_password: payoutForm.current_password } : {}),
+    }
+    const signature = JSON.stringify(payload)
+
+    if (payoutSubmissionRef.current === signature) {
+      return undefined
+    }
+
+    const timeout = window.setTimeout(async () => {
+      payoutSubmissionRef.current = signature
+      setSavingPayoutAccount(true)
+      setPayoutMessage('Menyimpan rekening secara otomatis...')
+
+      try {
+        const { data } = await api.put('/seller/shop/payout-account', payload)
+
+        setPayoutAccount(data.payout_account)
+        setPayoutForm((current) => ({
+          ...current,
+          bank_code: data.payout_account.bank_code,
+          account_holder: data.payout_account.account_holder,
+          account_number: '',
+          current_password: '',
+        }))
+        setEditingPayoutAccount(false)
+        setPayoutMessage(data.message || 'Rekening pencairan berhasil disimpan.')
+      } catch (requestError) {
+        const validationErrors = requestError.response?.data?.errors
+        const passwordError = validationErrors?.current_password?.[0]
+        setPayoutMessage(
+          passwordError ||
+          requestError.response?.data?.message ||
+          'Rekening pencairan gagal disimpan. Periksa kembali data yang dimasukkan.'
+        )
+      } finally {
+        setSavingPayoutAccount(false)
+      }
+    }, 700)
+
+    return () => window.clearTimeout(timeout)
+  }, [shop, payoutAccount, editingPayoutAccount, payoutForm, savingPayoutAccount])
+
   const submitShopAppeal = async (event) => {
     event.preventDefault()
     setShopAppealNotice('')
@@ -171,27 +241,6 @@ function SellerDashboardPage() {
       setContactMessage(requestError.response?.data?.message || 'Kontak publik gagal diperbarui.')
     } finally {
       setSavingContact(false)
-    }
-  }
-
-  const savePayoutAccount = async (event) => {
-    event.preventDefault()
-    setPayoutMessage('')
-    setSavingPayoutAccount(true)
-
-    try {
-      const { data } = await api.put('/seller/shop/payout-account', {
-        ...payoutForm,
-        account_holder: payoutForm.account_holder.trim(),
-        account_number: payoutForm.account_number.trim(),
-      })
-      setPayoutAccount(data.payout_account)
-      setPayoutForm((current) => ({ ...current, account_number: '' }))
-      setPayoutMessage(data.message)
-    } catch (requestError) {
-      setPayoutMessage(requestError.response?.data?.message || 'Rekening pencairan gagal diperbarui.')
-    } finally {
-      setSavingPayoutAccount(false)
     }
   }
 
@@ -685,80 +734,157 @@ function SellerDashboardPage() {
                     </button>
                   </form>
 
-                  <form className="seller-contact-form seller-payout-account-form" onSubmit={savePayoutAccount}>
-                    <label>
-                      Metode pencairan
-                      <select
-                        required
-                        value={payoutForm.bank_code}
-                        onChange={(event) => setPayoutForm((current) => ({
-                          ...current,
-                          bank_code: event.target.value,
-                        }))}
-                      >
-                        <optgroup label="Transfer bank">
-                          <option value="bca">BCA</option>
-                          <option value="bni">BNI</option>
-                          <option value="bri">BRI</option>
-                          <option value="mandiri">Mandiri</option>
-                          <option value="permata">Permata</option>
-                          <option value="cimb">CIMB Niaga</option>
-                          <option value="bsi">BSI</option>
-                          <option value="btn">BTN</option>
-                          <option value="danamon">Danamon</option>
-                        </optgroup>
-                        <optgroup label="E-wallet">
-                          <option value="gopay">GoPay</option>
-                          <option value="ovo">OVO</option>
-                        </optgroup>
-                      </select>
-                    </label>
-                    {payoutAccount && (
-                      <small>
-                        Tersimpan: {payoutAccount.bank_code.toUpperCase()} · {payoutAccount.account_holder} · {payoutAccount.masked_account_number}
-                      </small>
+                  <form
+                    className="seller-contact-form seller-payout-account-form"
+                    onSubmit={(event) => event.preventDefault()}
+                  >
+                    {payoutAccount && !editingPayoutAccount ? (
+                      <div className="seller-payout-account-locked">
+                        <small>Rekening pencairan tersimpan dan terkunci</small>
+                        <strong>
+                          {payoutAccount.bank_code.toUpperCase()} · {payoutAccount.account_holder} · {payoutAccount.masked_account_number}
+                        </strong>
+                        <button
+                          className="seller-submit"
+                          type="button"
+                          onClick={() => {
+                            setPayoutMessage('')
+                            setPayoutForm((current) => ({
+                              ...current,
+                              bank_code: payoutAccount.bank_code,
+                              account_holder: payoutAccount.account_holder,
+                              account_number: '',
+                              current_password: '',
+                            }))
+                            setEditingPayoutAccount(true)
+                          }}
+                        >
+                          Ubah Rekening
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <label>
+                          Metode pencairan
+                          <select
+                            required
+                            disabled={savingPayoutAccount}
+                            value={payoutForm.bank_code}
+                            onChange={(event) => {
+                              payoutSubmissionRef.current = ''
+                              setPayoutForm((current) => ({
+                                ...current,
+                                bank_code: event.target.value,
+                              }))
+                            }}
+                          >
+                            <optgroup label="Transfer bank">
+                              <option value="bca">BCA</option>
+                              <option value="bni">BNI</option>
+                              <option value="bri">BRI</option>
+                              <option value="mandiri">Mandiri</option>
+                              <option value="permata">Permata</option>
+                              <option value="cimb">CIMB Niaga</option>
+                              <option value="bsi">BSI</option>
+                              <option value="btn">BTN</option>
+                              <option value="danamon">Danamon</option>
+                            </optgroup>
+                            <optgroup label="E-wallet">
+                              <option value="gopay">GoPay</option>
+                              <option value="ovo">OVO</option>
+                            </optgroup>
+                          </select>
+                        </label>
+                        <label>
+                          {isEwalletPayout ? 'Nama pemilik e-wallet' : 'Nama pemilik rekening'}
+                          <input
+                            required
+                            maxLength={100}
+                            disabled={savingPayoutAccount}
+                            value={payoutForm.account_holder}
+                            onChange={(event) => {
+                              payoutSubmissionRef.current = ''
+                              setPayoutForm((current) => ({
+                                ...current,
+                                account_holder: event.target.value,
+                              }))
+                            }}
+                            autoComplete="name"
+                          />
+                        </label>
+                        <label>
+                          {isEwalletPayout ? 'Nomor HP e-wallet' : 'Nomor rekening'}
+                          <input
+                            required
+                            inputMode="numeric"
+                            pattern={isEwalletPayout ? '(?:62|08)[0-9]{7,12}' : '[0-9]{6,30}'}
+                            maxLength={isEwalletPayout ? 14 : 30}
+                            disabled={savingPayoutAccount}
+                            value={payoutForm.account_number}
+                            onChange={(event) => {
+                              payoutSubmissionRef.current = ''
+                              setPayoutForm((current) => ({
+                                ...current,
+                                account_number: event.target.value.replace(/\D/g, '').slice(0, isEwalletPayout ? 14 : 30),
+                              }))
+                            }}
+                            autoComplete="off"
+                            placeholder={isEwalletPayout ? '08xxxxxxxxxx atau 62xxxxxxxxxx' : undefined}
+                          />
+                        </label>
+                        {payoutAccount && editingPayoutAccount && (
+                          <label>
+                            Password akun untuk mengubah rekening
+                            <input
+                              type="password"
+                              required
+                              autoComplete="current-password"
+                              disabled={savingPayoutAccount}
+                              value={payoutForm.current_password}
+                              onChange={(event) => {
+                                payoutSubmissionRef.current = ''
+                                setPayoutForm((current) => ({
+                                  ...current,
+                                  current_password: event.target.value,
+                                }))
+                              }}
+                            />
+                          </label>
+                        )}
+                        {isEwalletPayout && (
+                          <small>Gunakan nomor HP yang terdaftar di e-wallet, diawali 08 atau 62.</small>
+                        )}
+                        <small>
+                          {payoutAccount
+                            ? 'Isi rekening baru dan password akun. Perubahan akan tersimpan otomatis setelah semua data valid.'
+                            : 'Rekening akan tersimpan otomatis setelah semua data lengkap dan valid.'}
+                        </small>
+                        {payoutMessage && <p role="status">{payoutMessage}</p>}
+                        {editingPayoutAccount && (
+                          <button
+                            className="seller-submit"
+                            type="button"
+                            disabled={savingPayoutAccount}
+                            onClick={() => {
+                              setEditingPayoutAccount(false)
+                              setPayoutMessage('')
+                              setPayoutForm((current) => ({
+                                ...current,
+                                bank_code: payoutAccount.bank_code,
+                                account_holder: payoutAccount.account_holder,
+                                account_number: '',
+                                current_password: '',
+                              }))
+                            }}
+                          >
+                            Batalkan perubahan
+                          </button>
+                        )}
+                      </>
                     )}
-                    <label>
-                      {isEwalletPayout ? 'Nama pemilik e-wallet' : 'Nama pemilik rekening'}
-                      <input
-                        required
-                        maxLength={100}
-                        value={payoutForm.account_holder}
-                        onChange={(event) => setPayoutForm((current) => ({
-                          ...current,
-                          account_holder: event.target.value,
-                        }))}
-                        autoComplete="name"
-                      />
-                    </label>
-                    <label>
-                      {isEwalletPayout
-                        ? 'Nomor HP e-wallet'
-                        : payoutAccount
-                          ? 'Nomor rekening baru'
-                          : 'Nomor rekening'}
-                      <input
-                        required
-                        inputMode="numeric"
-                        pattern={isEwalletPayout ? '(?:62|08)[0-9]{7,12}' : '[0-9]{6,30}'}
-                        maxLength={isEwalletPayout ? 14 : 30}
-                        value={payoutForm.account_number}
-                        onChange={(event) => setPayoutForm((current) => ({
-                          ...current,
-                          account_number: event.target.value.replace(/\D/g, '').slice(0, isEwalletPayout ? 14 : 30),
-                        }))}
-                        autoComplete="off"
-                        placeholder={isEwalletPayout ? '08xxxxxxxxxx atau 62xxxxxxxxxx' : undefined}
-                      />
-                    </label>
-                    {isEwalletPayout && (
-                      <small>Gunakan nomor HP yang terdaftar di e-wallet, diawali 08 atau 62.</small>
+                    {payoutAccount && !editingPayoutAccount && payoutMessage && (
+                      <p role="status">{payoutMessage}</p>
                     )}
-                    <small>Detail rekening atau e-wallet disimpan terenkripsi dan digunakan khusus untuk pencairan saldo seller.</small>
-                    {payoutMessage && <p role="status">{payoutMessage}</p>}
-                    <button className="seller-submit" type="submit" disabled={savingPayoutAccount}>
-                      {savingPayoutAccount ? 'Menyimpan...' : 'Simpan rekening'}
-                    </button>
                   </form>
                 </div>
               </div>

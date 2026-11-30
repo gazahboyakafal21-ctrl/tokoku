@@ -908,6 +908,34 @@
   grid-column: 1 / -1;
 }
 
+.seller-payout-account-locked {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid #dfe4ed;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.seller-payout-account-locked small {
+  flex: 1 0 100%;
+}
+
+.seller-payout-account-locked strong {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: #172033;
+  font-size: 14px;
+}
+
+.seller-payout-account-locked button {
+  flex: 0 0 auto;
+}
+
 .seller-inventory {
   margin: 28px 36px 36px;
   padding-top: 6px;
