@@ -66,6 +66,7 @@ class CheckoutShippingResolverTest extends TestCase
         ]);
 
         $listing->setRelation('productDetail', $detail);
+        $listing->setRelation('category', $category);
         $listing->setRelation('shop', $shop);
 
         $item = new CartItem([
@@ -145,6 +146,70 @@ class CheckoutShippingResolverTest extends TestCase
             collect([$item]),
             $rate,
         ];
+    }
+
+    private function assetItem($shop): CartItem
+    {
+        $category = Category::query()
+            ->where('slug', 'assets')
+            ->firstOrFail();
+
+        $listing = $shop->listings()->create([
+            'category_id' => $category->id,
+            'type' => 'product',
+            'title' => 'Rumah Aset Pengujian',
+            'slug' => 'rumah-aset-pengujian-ongkir',
+            'description' => 'Aset untuk pengujian ongkir nol.',
+            'price' => 750000000,
+            'status' => 'active',
+        ]);
+
+        $listing->setRelation('category', $category);
+        $listing->setRelation('shop', $shop);
+
+        $item = new CartItem([
+            'listing_id' => $listing->id,
+            'quantity' => 1,
+        ]);
+        $item->setRelation('listing', $listing);
+
+        return $item;
+    }
+
+    public function test_asset_only_order_does_not_require_shipping(): void
+    {
+        [$address, $shop] = $this->fixture();
+
+        $result = app(CheckoutShippingResolver::class)->resolve(
+            collect([$this->assetItem($shop)]),
+            $address,
+            [],
+            collect([$shop])->keyBy('id')
+        );
+
+        $this->assertSame(0, $result['shipping_total']);
+        $this->assertSame([], $result['by_shop']);
+    }
+
+    public function test_asset_is_excluded_from_shipping_in_a_mixed_cart(): void
+    {
+        [$address, $shop, $items, $rate] = $this->fixture();
+
+        $items->push($this->assetItem($shop));
+
+        $result = app(CheckoutShippingResolver::class)->resolve(
+            $items,
+            $address,
+            [$shop->id => $rate->id],
+            collect([$shop])->keyBy('id')
+        );
+
+        $this->assertSame(12500, $result['shipping_total']);
+        $this->assertSame(12500, $result['by_shop'][$shop->id]['shipping_fee']);
+        $this->assertSame(
+            1500,
+            $result['by_shop'][$shop->id]['shipping_details']['billable_weight_grams']
+        );
     }
 
     public function test_valid_rate_is_recalculated_from_database(): void

@@ -312,7 +312,7 @@ function CartPage() {
       return
     }
 
-    if (checkoutProductSubtotal > 0) {
+    if (checkoutProductSubtotal > 0 && shippingQuote?.requires_shipping !== false) {
       if (shippingLoading || !shippingQuote) {
         showToast('Tarif pengiriman belum selesai dimuat.', 'info')
         return
@@ -345,7 +345,7 @@ function CartPage() {
       payment_method: 'manual_transfer',
     }
 
-    if (checkoutProductSubtotal > 0 && shippingQuote) {
+    if (checkoutProductSubtotal > 0 && shippingQuote?.requires_shipping) {
       checkoutPayload.shipping_rate_ids = Object.fromEntries(
         shippingQuote.groups.map((group) => [
           String(group.shop_id),
@@ -504,14 +504,15 @@ function CartPage() {
     return total + Number(option?.shipping_fee || 0)
   }, 0)
 
-  const allShippingGroupsSelected = checkoutProductSubtotal <= 0 || (
-    shippingGroups.length > 0 &&
-    shippingGroups.every((group) =>
-      group.available && group.options?.some(
-        (item) => Number(item.rate_id) === Number(selectedShippingRates[group.shop_id])
+  const allShippingGroupsSelected = checkoutProductSubtotal <= 0 ||
+    shippingQuote?.requires_shipping === false || (
+      shippingGroups.length > 0 &&
+      shippingGroups.every((group) =>
+        group.available && group.options?.some(
+          (item) => Number(item.rate_id) === Number(selectedShippingRates[group.shop_id])
+        )
       )
     )
-  )
 
   const eligibleVoucherClaims = myVouchers.filter((claim) =>
     !claim.used_at &&
@@ -1006,7 +1007,8 @@ function CartPage() {
                 )}
               </section>
 
-              {checkoutProductSubtotal > 0 && (
+              {checkoutProductSubtotal > 0 &&
+                (shippingLoading || shippingError || shippingQuote?.requires_shipping) && (
                 <section className="cart-shipping-options">
                   <div className="cart-shipping-options-heading">
                     <Truck size={18} />

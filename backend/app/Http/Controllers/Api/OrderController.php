@@ -118,7 +118,7 @@ class OrderController extends Controller
             $listing = Listing::query()
                 ->whereKey($directListingId)
                 ->where('status', 'active')
-                ->with(['shop', 'productDetail', 'serviceDetail', 'variants'])
+                ->with(['shop', 'category', 'productDetail', 'serviceDetail', 'variants'])
                 ->first();
 
             if (! $listing || ! $listing->shop?->isAvailable()) {
@@ -167,6 +167,7 @@ class OrderController extends Controller
         } else {
             $cart = $request->user()->cart()->with([
                 'items.listing.shop',
+                'items.listing.category',
                 'items.listing.productDetail',
                 'items.listing.serviceDetail',
                 'items.listing.variants',

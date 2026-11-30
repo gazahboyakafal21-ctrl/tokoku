@@ -34,17 +34,11 @@ class ShippingQuoteController extends Controller
             ]);
         }
 
-        if (empty($address->postal_code)) {
-            throw ValidationException::withMessages([
-                'address_id' => ['Kode pos alamat tujuan belum tersedia.'],
-            ]);
-        }
-
         if (!empty($validated['listing_id'])) {
             $listing = Listing::query()
                 ->whereKey($validated['listing_id'])
                 ->where('status', 'active')
-                ->with(['shop', 'productDetail', 'serviceDetail', 'variants'])
+                ->with(['shop', 'category', 'productDetail', 'serviceDetail', 'variants'])
                 ->first();
 
             if (!$listing || !$listing->shop?->isAvailable()) {
@@ -95,6 +89,7 @@ class ShippingQuoteController extends Controller
         } else {
             $cart = $request->user()->cart()->with([
                 'items.listing.shop',
+                'items.listing.category',
                 'items.listing.productDetail',
                 'items.listing.serviceDetail',
                 'items.listing.variants',
@@ -117,14 +112,21 @@ class ShippingQuoteController extends Controller
         }
 
         $productItems = $items
-            ->filter(fn ($item) => $item->listing->type === 'product')
+            ->filter(fn ($item) => $item->listing->type === 'product'
+                && $item->listing->category?->slug !== 'assets')
             ->groupBy(fn ($item) => $item->listing->shop_id);
 
         if ($productItems->isEmpty()) {
             return response()->json([
                 'requires_shipping' => false,
-                'message' => 'Pesanan hanya berisi layanan dan tidak memerlukan pengiriman fisik.',
+                'message' => 'Pesanan hanya berisi Aset dan/atau layanan sehingga tidak memerlukan pengiriman fisik.',
                 'groups' => [],
+            ]);
+        }
+
+        if (empty($address->postal_code)) {
+            throw ValidationException::withMessages([
+                'address_id' => ['Kode pos alamat tujuan belum tersedia untuk pengiriman produk fisik.'],
             ]);
         }
 

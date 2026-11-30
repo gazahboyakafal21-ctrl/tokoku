@@ -32,7 +32,8 @@ class CheckoutShippingResolver
         Collection $lockedShops
     ): array {
         $productGroups = $items
-            ->filter(fn ($item) => $item->listing?->type === 'product')
+            ->filter(fn ($item) => $item->listing?->type === 'product'
+                && $item->listing->category?->slug !== 'assets')
             ->groupBy(fn ($item) => $item->listing->shop_id);
 
         if ($productGroups->isEmpty()) {
