@@ -9,7 +9,7 @@ class MakeAdmin extends Command
 {
     protected $signature = 'tokoku:make-admin {email : Email akun yang akan dijadikan admin}';
 
-    protected $description = 'Mengangkat akun terverifikasi menjadi administrator SiToko.id';
+    protected $description = 'Mengangkat akun terverifikasi menjadi administrator SiTOKO - Serba Ada';
 
     public function handle(): int
     {
@@ -43,7 +43,7 @@ class MakeAdmin extends Command
             [[$user->id, $user->name, $user->email, $user->role]]
         );
 
-        if (! $this->confirm('Yakin menjadikan akun ini administrator SiToko.id?')) {
+        if (! $this->confirm('Yakin menjadikan akun ini administrator SiTOKO - Serba Ada?')) {
             $this->warn('Tidak ada perubahan.');
 
             return self::SUCCESS;

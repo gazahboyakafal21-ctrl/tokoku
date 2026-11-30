@@ -151,7 +151,7 @@ function AdminShopsPage() {
     <main className="admin-page">
       <header className="admin-topbar">
         <Link to="/" className="admin-back"><ArrowLeft size={17} /> Beranda</Link>
-        <div className="admin-brand"><ShieldCheck size={20} /> SiToko.id Admin</div>
+        <div className="admin-brand"><ShieldCheck size={20} /> SiTOKO - Serba Ada Admin</div>
       </header>
 
       <section className="admin-content">
@@ -159,7 +159,7 @@ function AdminShopsPage() {
           <div>
             <span className="admin-eyebrow">PANEL ADMINISTRATOR</span>
             <h1>Persetujuan Toko</h1>
-            <p>Periksa pengajuan toko sebelum penjual mulai berjualan di SiToko.id.</p>
+            <p>Periksa pengajuan toko sebelum penjual mulai berjualan di SiTOKO - Serba Ada.</p>
           </div>
           <button
             className="admin-refresh"

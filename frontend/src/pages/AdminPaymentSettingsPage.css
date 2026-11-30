@@ -89,36 +89,6 @@
   cursor: not-allowed;
 }
 
-.payment-admin-nav {
-  display: flex;
-  gap: 8px;
-  padding: 6px;
-  margin-bottom: 22px;
-  border: 1px solid #e9edf4;
-  border-radius: 12px;
-  background: white;
-}
-
-.payment-admin-nav a,
-.payment-admin-nav span {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 11px;
-  border-radius: 8px;
-  color: #68768e;
-  font-size: 12px;
-  font-weight: 700;
-  text-decoration: none;
-}
-
-.payment-admin-nav .active {
-  background: #edf3ff;
-  color: #285bd3;
-}
-
 .payment-notice,
 .payment-error {
   display: flex;
@@ -428,4 +398,18 @@
   .payment-remove-field { width: 100%; height: 34px; }
   .payment-form-group-heading { flex-direction: column; }
   .payment-method-options { grid-template-columns: 1fr; }
+}
+
+.payment-manual-admin-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 12px;
+  border: 1px solid #dce5f0;
+  border-radius: 9px;
+  color: #315c91;
+  background: #f4f8fd;
+  text-decoration: none;
+  font-size: 12px;
+  font-weight: 750;
 }

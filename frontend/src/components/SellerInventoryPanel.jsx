@@ -3,6 +3,8 @@ import { LoaderCircle, Package, Plus, RefreshCw, Trash2, Upload } from 'lucide-r
 import api from '../lib/api'
 import './SellerInventoryPanel.css'
 
+const LOW_STOCK_THRESHOLD = 5
+
 const emptyForm = {
   title: '',
   description: '',
@@ -12,6 +14,19 @@ const emptyForm = {
   status: 'draft',
   condition: 'like_new',
   brand: '',
+  vehicle_brand: '',
+  vehicle_model: '',
+  vehicle_year: '',
+  transmission: 'manual',
+  fuel_type: 'petrol',
+  mileage_km: '',
+  property_type: 'house',
+  land_area_sqm: '',
+  building_area_sqm: '',
+  bedrooms: '',
+  bathrooms: '',
+  property_location: '',
+  property_address: '',
   stock: '1',
   manageVariants: false,
   sizesText: '',
@@ -33,11 +48,24 @@ export default function SellerInventoryPanel({ shop }) {
   const [form, setForm] = useState(emptyForm)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const selectedCategory = categories.find((category) => String(category.id) === String(form.category_id))
-  const isElectronics = selectedCategory?.slug === 'electronics'
-  const isFashion = selectedCategory?.slug === 'fashion'
+  const availableCategories = categories.filter((category) => category.type === form.type)
+  const selectedCategory = availableCategories.find((category) => String(category.id) === String(form.category_id))
+  const selectedCategoryRoot = categories.find(
+    (category) => String(category.id) === String(selectedCategory?.parent_id)
+  ) || selectedCategory
+  const isElectronics = selectedCategoryRoot?.slug === 'electronics'
+  const isFashion = selectedCategoryRoot?.slug === 'fashion'
+  const isVehicle = selectedCategoryRoot?.slug === 'vehicles'
+  const isProperty = selectedCategoryRoot?.slug === 'assets'
   const sizes = [...new Set(form.sizesText.split(',').map((value) => value.trim()).filter(Boolean))]
   const colors = [...new Set(form.colorsText.split(',').map((value) => value.trim()).filter(Boolean))]
+  const lowStockListings = listings.filter((listing) => {
+    if (listing.type !== 'product' || !listing.product_detail) return false
+    if (listing.variants?.length) {
+      return listing.variants.some((variant) => Number(variant.stock) <= LOW_STOCK_THRESHOLD)
+    }
+    return Number(listing.product_detail.stock) <= LOW_STOCK_THRESHOLD
+  })
   const variantCombinations = form.manageVariants && isFashion
     ? (sizes.length ? sizes : [null]).flatMap((size) => (colors.length ? colors : [null]).map((color) => ({
       size,
@@ -113,8 +141,12 @@ export default function SellerInventoryPanel({ shop }) {
       setError('Total stok seluruh varian tidak boleh melebihi 100.000.')
       return
     }
-    if (variantCombinations.some(({ key }) => form.variantStocks[key] === undefined || form.variantStocks[key] === '')) {
-      setError('Isi stok untuk setiap kombinasi ukuran dan warna.')
+    if (variantCombinations.some(({ key }) =>
+      form.variantStocks[key] === undefined ||
+      form.variantStocks[key] === '' ||
+      Number(form.variantStocks[key]) < 1
+    )) {
+      setError('Setiap kombinasi ukuran dan warna wajib memiliki stok minimal 1.')
       return
     }
 
@@ -146,6 +178,31 @@ export default function SellerInventoryPanel({ shop }) {
       } else {
         if (form.dp_percentage) payload.append('dp_percentage', form.dp_percentage)
         payload.append('free_revision_limit', form.free_revision_limit)
+      }
+
+      if (isVehicle) {
+        payload.append('vehicle_brand', form.vehicle_brand)
+        payload.append('vehicle_model', form.vehicle_model)
+        payload.append('vehicle_year', form.vehicle_year)
+        payload.append('transmission', form.transmission)
+        payload.append('fuel_type', form.fuel_type)
+        payload.append('mileage_km', form.mileage_km)
+      }
+
+      if (isProperty) {
+        payload.append('property_type', form.property_type)
+        payload.append('land_area_sqm', form.land_area_sqm)
+        if (form.property_type !== 'land') {
+          payload.append('building_area_sqm', form.building_area_sqm)
+        }
+        if (form.property_type === 'house') {
+          payload.append('bedrooms', form.bedrooms)
+          payload.append('bathrooms', form.bathrooms)
+        }
+        payload.append('location', form.property_location)
+        if (form.property_address.trim()) {
+          payload.append('address', form.property_address.trim())
+        }
       }
 
       form.images.forEach((image) => payload.append('images[]', image))
@@ -227,14 +284,47 @@ export default function SellerInventoryPanel({ shop }) {
             <RefreshCw size={16} /> Segarkan
           </button>
           <button type="button" className="seller-inventory-add" onClick={() => setShowForm(true)}>
-            <Plus size={16} /> Tambah listing
+            <Plus size={16} /> Tambahkan Produk
           </button>
         </div>
       </div>
 
+      {lowStockListings.length > 0 && (
+        <section className="seller-low-stock">
+          <div className="seller-low-stock-heading">
+            <strong>Stok menipis</strong>
+            <span>{lowStockListings.length} produk perlu diperhatikan</span>
+          </div>
+          <p>Menampilkan stok tersisa 5 unit atau kurang.</p>
+          {lowStockListings.map((listing) => (
+            <article key={listing.id}>
+              <strong>{listing.title}</strong>
+              {listing.variants?.length ? (
+                <ul>
+                  {listing.variants
+                    .filter((variant) => Number(variant.stock) <= LOW_STOCK_THRESHOLD)
+                    .map((variant) => (
+                      <li key={variant.id}>
+                        {Object.values(variant.attributes || {}).join(' / ') || 'Varian'}:
+                        {' '}{variant.stock} unit
+                      </li>
+                    ))}
+                </ul>
+              ) : (
+                <span>
+                  {Number(listing.product_detail.stock) === 0
+                    ? 'Stok habis'
+                    : `Tersisa ${listing.product_detail.stock} unit`}
+                </span>
+              )}
+            </article>
+          ))}
+        </section>
+      )}
+
       {showForm && (
         <form className="seller-listing-form" onSubmit={submitListing}>
-          <h3>Tambah produk atau layanan</h3>
+          <h3>{form.type === 'product' ? 'Tambah produk' : 'Tambah layanan'}</h3>
           <div className="seller-listing-grid">
             <label>
               Nama <span>*</span>
@@ -242,7 +332,19 @@ export default function SellerInventoryPanel({ shop }) {
             </label>
             <label>
               Jenis <span>*</span>
-              <select name="type" value={form.type} onChange={updateForm}>
+              <select
+                name="type"
+                value={form.type}
+                onChange={(event) => setForm((current) => ({
+                  ...current,
+                  type: event.target.value,
+                  category_id: '',
+                  manageVariants: false,
+                  sizesText: '',
+                  colorsText: '',
+                  variantStocks: {},
+                }))}
+              >
                 <option value="product">Produk</option>
                 <option value="service">Layanan</option>
               </select>
@@ -256,13 +358,29 @@ export default function SellerInventoryPanel({ shop }) {
                   ...current,
                   category_id: event.target.value,
                   manageVariants: false,
+                  vehicle_brand: '',
+                  vehicle_model: '',
+                  vehicle_year: '',
+                  transmission: 'manual',
+                  fuel_type: 'petrol',
+                  mileage_km: '',
+                  property_type: 'house',
+                  land_area_sqm: '',
+                  building_area_sqm: '',
+                  bedrooms: '',
+                  bathrooms: '',
+                  property_location: '',
+                  property_address: '',
                 }))}
                 required
               >
                 <option value="">Pilih kategori</option>
-                {categories.map((category) => (
+                {availableCategories.map((category) => (
                   <option key={category.id} value={category.id}>{category.name}</option>
                 ))}
+                {availableCategories.length === 0 && (
+                  <option value="" disabled>Belum ada kategori untuk jenis ini</option>
+                )}
               </select>
             </label>
             <label>
@@ -296,7 +414,7 @@ export default function SellerInventoryPanel({ shop }) {
                 )}
                 {!(isFashion && form.manageVariants) && <label>
                   Stok
-                  <input name="stock" type="number" min="0" max="100000" value={form.stock} onChange={updateForm} required />
+                  <input name="stock" type="number" min="1" max="100000" value={form.stock} onChange={updateForm} required />
                 </label>}
                 <label>
                   Berat (gram)
@@ -327,6 +445,106 @@ export default function SellerInventoryPanel({ shop }) {
                   <input name="free_revision_limit" type="number" min="0" max="100" value={form.free_revision_limit} onChange={updateForm} />
                 </label>
               </>
+            )}
+
+            {isVehicle && (
+              <section className="seller-category-detail">
+                <h4>Detail kendaraan</h4>
+                <div className="seller-category-detail-grid">
+                  <label>
+                    Merek kendaraan <span>*</span>
+                    <input name="vehicle_brand" value={form.vehicle_brand} onChange={updateForm} required maxLength={100} placeholder="Contoh: Toyota" />
+                  </label>
+                  <label>
+                    Model kendaraan <span>*</span>
+                    <input name="vehicle_model" value={form.vehicle_model} onChange={updateForm} required maxLength={100} placeholder="Contoh: Avanza" />
+                  </label>
+                  <label>
+                    Tahun kendaraan <span>*</span>
+                    <input name="vehicle_year" type="number" min="1900" max={new Date().getFullYear() + 1} value={form.vehicle_year} onChange={updateForm} required placeholder="Contoh: 2022" />
+                  </label>
+                  <label>
+                    Transmisi <span>*</span>
+                    <select name="transmission" value={form.transmission} onChange={updateForm} required>
+                      <option value="manual">Manual</option>
+                      <option value="automatic">Otomatis</option>
+                      <option value="cvt">CVT</option>
+                      <option value="other">Lainnya</option>
+                    </select>
+                  </label>
+                  <label>
+                    Bahan bakar <span>*</span>
+                    <select name="fuel_type" value={form.fuel_type} onChange={updateForm} required>
+                      <option value="petrol">Bensin</option>
+                      <option value="diesel">Diesel</option>
+                      <option value="hybrid">Hybrid</option>
+                      <option value="electric">Listrik</option>
+                      <option value="other">Lainnya</option>
+                    </select>
+                  </label>
+                  <label>
+                    Kilometer pemakaian <span>*</span>
+                    <input name="mileage_km" type="number" min="0" max="10000000" value={form.mileage_km} onChange={updateForm} required placeholder="Contoh: 25000" />
+                  </label>
+                </div>
+              </section>
+            )}
+
+            {isProperty && (
+              <section className="seller-category-detail">
+                <h4>Detail aset / properti</h4>
+                <div className="seller-category-detail-grid">
+                  <label>
+                    Jenis aset <span>*</span>
+                    <select
+                      name="property_type"
+                      value={form.property_type}
+                      onChange={(event) => setForm((current) => ({
+                        ...current,
+                        property_type: event.target.value,
+                        building_area_sqm: '',
+                        bedrooms: '',
+                        bathrooms: '',
+                      }))}
+                      required
+                    >
+                      <option value="house">Rumah</option>
+                      <option value="land">Tanah</option>
+                      <option value="building">Gedung / bangunan</option>
+                    </select>
+                  </label>
+                  <label>
+                    Luas tanah (m²) <span>*</span>
+                    <input name="land_area_sqm" type="number" min="0.01" step="0.01" value={form.land_area_sqm} onChange={updateForm} required placeholder="Contoh: 120" />
+                  </label>
+                  {form.property_type !== 'land' && (
+                    <label>
+                      Luas bangunan (m²) <span>*</span>
+                      <input name="building_area_sqm" type="number" min="0.01" step="0.01" value={form.building_area_sqm} onChange={updateForm} required placeholder="Contoh: 90" />
+                    </label>
+                  )}
+                  {form.property_type === 'house' && (
+                    <>
+                      <label>
+                        Kamar tidur <span>*</span>
+                        <input name="bedrooms" type="number" min="0" max="1000" value={form.bedrooms} onChange={updateForm} required />
+                      </label>
+                      <label>
+                        Kamar mandi <span>*</span>
+                        <input name="bathrooms" type="number" min="0" max="1000" value={form.bathrooms} onChange={updateForm} required />
+                      </label>
+                    </>
+                  )}
+                  <label>
+                    Lokasi properti <span>*</span>
+                    <input name="property_location" value={form.property_location} onChange={updateForm} required maxLength={255} placeholder="Contoh: Serang, Banten" />
+                  </label>
+                  <label>
+                    Alamat lengkap
+                    <textarea name="property_address" rows="2" value={form.property_address} onChange={updateForm} maxLength={2000} placeholder="Alamat atau patokan lokasi properti" />
+                  </label>
+                </div>
+              </section>
             )}
 
             <label>
@@ -373,7 +591,7 @@ export default function SellerInventoryPanel({ shop }) {
                       <span>{[variant.size, variant.color].filter(Boolean).join(' · ') || 'Varian'}</span>
                       <input
                         type="number"
-                        min="0"
+                        min="1"
                         max="100000"
                         required
                         value={form.variantStocks[variant.key] ?? ''}

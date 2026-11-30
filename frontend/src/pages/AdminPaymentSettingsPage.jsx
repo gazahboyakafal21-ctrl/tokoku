@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
-  ArrowLeft, CreditCard, Plus, RefreshCw, ShieldCheck,
+  ArrowLeft, CreditCard, Plus, RefreshCw, ShieldCheck, Landmark,
   CheckCircle, XCircle, Clock, Eye, EyeOff, Trash2
 } from 'lucide-react'
 import api from '../lib/api'
@@ -227,8 +227,9 @@ export default function AdminPaymentSettingsPage() {
   return (
     <main className="payment-admin-page">
       <header className="payment-admin-top">
-        <Link to="/"><ArrowLeft size={17} /> Beranda</Link>
-        <strong><ShieldCheck size={20} /> SiToko.id Admin</strong>
+        <Link to="/"><ArrowLeft size={17} /> Kembali</Link>
+        <strong><ShieldCheck size={20} /> SiTOKO - Serba Ada Admin</strong>
+        <Link className="payment-manual-admin-link" to="/admin/payments/manual"><Landmark size={16} /> Transfer Manual</Link>
       </header>
 
       <section className="payment-admin-content">
@@ -236,16 +237,11 @@ export default function AdminPaymentSettingsPage() {
           <div>
             <span>PANEL ADMINISTRATOR</span>
             <h1>Pengaturan Pembayaran</h1>
-            <p>Kelola penyedia pembayaran dan konfigurasi gateway SiToko.id.</p>
+            <p>Kelola penyedia pembayaran dan konfigurasi gateway SiTOKO - Serba Ada.</p>
           </div>
           <button className="payment-refresh" onClick={loadData} disabled={loading}>
             <RefreshCw size={16} /> Perbarui
           </button>
-        </div>
-
-        <div className="payment-admin-nav">
-          <Link to="/admin/moderation"><ShieldCheck size={16} /> Moderasi</Link>
-          <span className="active"><CreditCard size={16} /> Pembayaran</span>
         </div>
 
         {notice && <div className="payment-notice"><CheckCircle size={17} /> {notice}</div>}
@@ -403,7 +399,7 @@ export default function AdminPaymentSettingsPage() {
                   <ol>
                     <li>Pilih Sandbox di atas untuk key uji coba.</li>
                     <li>Gunakan Server Key baru dari dashboard Midtrans setelah rotasi; jangan gunakan Client Key.</li>
-                    <li>Isi nama/label key sesuai yang tertera di dashboard penyedia pembayaran. SiToko tetap menyimpannya sebagai <code>server_key</code>.</li>
+                    <li>Isi nama/label key sesuai yang tertera di dashboard penyedia pembayaran. SiTOKO - Serba Ada tetap menyimpannya sebagai <code>server_key</code>.</li>
                     <li>Tempel nilai Server Key yang sebenarnya pada kolom rahasia di sebelahnya.</li>
                     <li>Simpan. Jika key berubah, aktifkan kembali gateway dari kartu Midtrans.</li>
                   </ol>

@@ -8,8 +8,8 @@ return [
             'false_identity' => 'Informasi identitas atau kontak tidak valid atau menyesatkan.',
             'transaction_abuse' => 'Manipulasi pesanan, ulasan, promosi, atau transaksi.',
             'chargeback_abuse' => 'Penyalahgunaan pembatalan, sengketa, atau pengembalian dana.',
-            'repeated_policy_violation' => 'Pelanggaran kebijakan SiToko.id yang berulang.',
-            'other' => 'Pelanggaran lain terhadap ketentuan SiToko.id.',
+            'repeated_policy_violation' => 'Pelanggaran kebijakan SiTOKO - Serba Ada yang berulang.',
+            'other' => 'Pelanggaran lain terhadap ketentuan SiTOKO - Serba Ada.',
         ],
         'shops' => [
             'prohibited_listing' => 'Memasarkan produk atau layanan yang dilarang.',
@@ -19,7 +19,7 @@ return [
             'order_fulfillment' => 'Pesanan berulang kali dibatalkan atau tidak dipenuhi dengan baik.',
             'customer_reports' => 'Laporan pelanggan berulang yang belum ditindaklanjuti.',
             'identity_mismatch' => 'Informasi identitas, alamat, atau pencairan tidak akurat.',
-            'other' => 'Pelanggaran lain terhadap ketentuan SiToko.id.',
+            'other' => 'Pelanggaran lain terhadap ketentuan SiTOKO - Serba Ada.',
         ],
     ],
 ];

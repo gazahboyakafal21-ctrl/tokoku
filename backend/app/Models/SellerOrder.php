@@ -18,6 +18,7 @@ class SellerOrder extends Model
         'shop_name',
         'subtotal',
         'shipping_fee',
+        'shipping_details',
         'discount_amount',
         'total_amount',
         'status',
@@ -29,6 +30,7 @@ class SellerOrder extends Model
         return [
             'subtotal' => 'decimal:2',
             'shipping_fee' => 'decimal:2',
+            'shipping_details' => 'array',
             'discount_amount' => 'decimal:2',
             'total_amount' => 'decimal:2',
         ];

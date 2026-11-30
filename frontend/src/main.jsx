@@ -9,6 +9,7 @@ import ServicesPage from './pages/ServicesPage.jsx'
 import ListingDetailPage from './pages/ListingDetailPage.jsx'
 import ProfilePage from './pages/ProfilePage.jsx'
 import CartPage from './pages/CartPage.jsx'
+import PaymentPage from './pages/PaymentPage.jsx'
 import OrdersPage from './pages/OrdersPage.jsx'
 import MessagesPage from './pages/MessagesPage.jsx'
 import SellerStartPage from './pages/SellerStartPage.jsx'
@@ -16,6 +17,7 @@ import SellerDashboardPage from './pages/SellerDashboardPage.jsx'
 import AdminShopsPage from './pages/AdminShopsPage.jsx'
 import AdminModerationPage from './pages/AdminModerationPage.jsx'
 import AdminPaymentSettingsPage from './pages/AdminPaymentSettingsPage.jsx'
+import AdminManualPaymentsPage from './pages/AdminManualPaymentsPage.jsx'
 import AdminFinancePage from './pages/AdminFinancePage.jsx'
 import { FeedbackProvider } from './components/FeedbackProvider.jsx'
 import { CartProvider } from './components/CartProvider.jsx'
@@ -35,6 +37,7 @@ createRoot(document.getElementById('root')).render(
         <Route path="/auth" element={<AuthPage />} />
           <Route path="/profile" element={<ProtectedRoute><ProfilePage /></ProtectedRoute>} />
           <Route path="/cart" element={<ProtectedRoute><CartPage /></ProtectedRoute>} />
+          <Route path="/payment/:orderId" element={<ProtectedRoute><PaymentPage /></ProtectedRoute>} />
           <Route path="/orders" element={<ProtectedRoute><OrdersPage /></ProtectedRoute>} />
           <Route path="/messages" element={<ProtectedRoute><MessagesPage /></ProtectedRoute>} />
           <Route path="/seller/start" element={<ProtectedRoute><SellerStartPage /></ProtectedRoute>} />
@@ -42,6 +45,7 @@ createRoot(document.getElementById('root')).render(
           <Route path="/admin/shops" element={<ProtectedRoute><AdminShopsPage /></ProtectedRoute>} />
           <Route path="/admin/moderation" element={<ProtectedRoute><AdminModerationPage /></ProtectedRoute>} />
           <Route path="/admin/payments" element={<ProtectedRoute><AdminPaymentSettingsPage /></ProtectedRoute>} />
+          <Route path="/admin/payments/manual" element={<ProtectedRoute><AdminManualPaymentsPage /></ProtectedRoute>} />
           <Route path="/admin/insights" element={<ProtectedRoute><AdminFinancePage /></ProtectedRoute>} />
         </Routes>
       </BrowserRouter>

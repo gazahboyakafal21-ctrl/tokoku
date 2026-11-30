@@ -12,7 +12,7 @@ export function mapListing(listing) {
     categoryId: listing.category?.id,
     price: Number(listing.price),
     condition: listing.product_detail?.condition || (listing.type === 'service' ? 'Layanan' : 'Baik'),
-    seller: listing.shop?.name || 'Penjual SiToko.id',
+    seller: listing.shop?.name || 'Penjual SiTOKO - Serba Ada',
     soldQuantity: Number(listing.sold_quantity || 0),
     stock: listing.product_detail?.stock ?? null,
     brand: listing.product_detail?.brand || '',

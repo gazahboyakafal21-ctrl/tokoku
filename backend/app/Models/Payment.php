@@ -51,4 +51,9 @@ class Payment extends Model
     {
         return $this->hasMany(PaymentWebhookEvent::class);
     }
+
+    public function transferProofs(): HasMany
+    {
+        return $this->hasMany(PaymentTransferProof::class);
+    }
 }

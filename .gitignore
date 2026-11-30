@@ -31,3 +31,8 @@ Thumbs.db
 # Local AI agent setup instructions
 /backend/AGENTS.md
 /backend/CLAUDE.md
+# Local frontend environment and generated archives
+/frontend/.env.production
+/frontend/*.zip
+# Temporary test fixture backup
+/backend/tests/Feature/MarketplaceFeatureTest.php.before-shipping-fixture

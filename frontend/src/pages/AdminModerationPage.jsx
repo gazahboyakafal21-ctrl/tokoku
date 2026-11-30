@@ -121,7 +121,7 @@ export default function AdminModerationPage() {
     <main className="moderation-page">
       <header className="moderation-top">
         <Link to="/"><ArrowLeft size={17} /> Beranda</Link>
-        <strong><ShieldCheck size={20} /> SiToko.id Admin</strong>
+        <strong><ShieldCheck size={20} /> SiTOKO - Serba Ada Admin</strong>
       </header>
 
       <section className="moderation-content">
@@ -129,7 +129,7 @@ export default function AdminModerationPage() {
           <div>
             <span>PANEL ADMINISTRATOR</span>
             <h1>Manajemen Pengguna & Toko</h1>
-            <p>Kelola akun dan aktivitas toko di SiToko.id.</p>
+            <p>Kelola akun dan aktivitas toko di SiTOKO - Serba Ada.</p>
           </div>
           <button onClick={loadData} disabled={loading}><RefreshCw size={16} /> Perbarui</button>
         </div>

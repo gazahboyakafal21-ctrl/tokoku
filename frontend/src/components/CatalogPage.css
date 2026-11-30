@@ -23,3 +23,24 @@
   .catalog-pagination span { text-align: center; }
   .catalog-pagination button { padding: 8px; font-size: 10px; }
 }
+
+
+/* Status aktivitas pemilik toko */
+.shop-presence {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  color: #8993a2 !important;
+  font-size: 10px !important;
+  white-space: nowrap;
+}
+.shop-presence > span {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 50%;
+  background: #a5adba;
+}
+.shop-presence.is-online { color: #16804a !important; }
+.shop-presence.is-online > span { background: #20a464; }

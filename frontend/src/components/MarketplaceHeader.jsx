@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { useCart } from './CartContext.js'
 import api from '../lib/api'
+import { useFeedback } from './FeedbackContext.js'
 import '../App.css'
 
 function HeaderSearchForm({ initialValue, onSearch }) {
@@ -40,6 +41,7 @@ export default function MarketplaceHeader() {
   const { pathname } = useLocation()
   const [searchParams] = useSearchParams()
   const { cartCount } = useCart()
+  const { confirmAction } = useFeedback()
   const searchTerm = searchParams.get('search') || ''
   const [mobileMenu, setMobileMenu] = useState(false)
   const [user, setUser] = useState(null)
@@ -63,6 +65,24 @@ export default function MarketplaceHeader() {
     }
   }, [])
 
+  useEffect(() => {
+    const sendHeartbeat = () => {
+      if (!sessionStorage.getItem('tokoku_token') || document.visibilityState !== 'visible') return
+      api.post('/seller/shop/heartbeat').catch(() => {})
+    }
+
+    sendHeartbeat()
+    const interval = window.setInterval(sendHeartbeat, 60000)
+    document.addEventListener('visibilitychange', sendHeartbeat)
+    window.addEventListener('tokoku-auth-changed', sendHeartbeat)
+
+    return () => {
+      window.clearInterval(interval)
+      document.removeEventListener('visibilitychange', sendHeartbeat)
+      window.removeEventListener('tokoku-auth-changed', sendHeartbeat)
+    }
+  }, [])
+
   const handleSearch = (search) => {
     const query = search.trim()
     const target = pathname === '/services' ? '/services' : '/products'
@@ -71,6 +91,16 @@ export default function MarketplaceHeader() {
   }
 
   const handleLogout = async () => {
+    const confirmed = await confirmAction({
+      title: 'Keluar dari akun?',
+      message: 'Apakah kamu yakin ingin logout dari SiTOKO - Serba Ada?',
+      confirmText: 'Ya, Logout',
+      cancelText: 'Batal',
+      danger: true,
+    })
+
+    if (!confirmed) return
+
     try {
       await api.post('/logout')
     } catch (error) {
@@ -80,6 +110,7 @@ export default function MarketplaceHeader() {
       sessionStorage.removeItem('tokoku_cart')
       window.dispatchEvent(new Event('tokoku-auth-changed'))
       setUser(null)
+      setMobileMenu(false)
     }
   }
 
@@ -87,18 +118,18 @@ export default function MarketplaceHeader() {
     <>
       <div className="top-strip">
         <div className="container top-strip-inner">
-          <span>Belanja mudah, jual lebih luas bersama SiToko.id</span>
+          <span>Belanja mudah, jual lebih luas bersama SiTOKO - Serba Ada</span>
           <span className="top-strip-right">Marketplace barang & layanan edukasi terpercaya</span>
         </div>
       </div>
 
       <header className="site-header">
         <div className="container header-main">
-          <Link className="brand" to="/" aria-label="SiToko.id beranda">
+          <Link className="brand" to="/" aria-label="SiTOKO - Serba Ada beranda">
             <img className="brand-mark" src="/favicon.svg" alt="" />
             <span className="brand-wordmark">
-              <span className="brand-title">SiToko<span>.id</span></span>
-              <span className="brand-tagline">Serba Ada</span>
+              <span className="brand-title">SiTOKO</span>
+              <span className="brand-tagline">- Serba Ada</span>
             </span>
           </Link>
 

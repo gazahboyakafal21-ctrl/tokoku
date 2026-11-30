@@ -149,6 +149,28 @@
   margin: 0;
 }
 
+.seller-category-detail {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 12px;
+  padding: 15px;
+  border: 1px solid #dce7f0;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.seller-category-detail h4 {
+  margin: 0;
+  color: #303b50;
+  font-size: 13px;
+}
+
+.seller-category-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
 .seller-variant-config {
   display: grid;
   gap: 12px;
@@ -379,7 +401,57 @@
   }
 
   .seller-variant-options,
-  .seller-variant-stock-list {
+  .seller-variant-stock-list,
+  .seller-category-detail-grid {
     grid-template-columns: 1fr;
   }
+}
+
+
+/* Panel pemantauan stok seller */
+.seller-low-stock {
+  display: grid;
+  gap: 10px;
+  margin: 16px 0;
+  padding: 15px;
+  border: 1px solid #f0d7a5;
+  border-radius: 10px;
+  background: #fffaf0;
+}
+
+.seller-low-stock-heading {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: #82530c;
+  font-size: 13px;
+}
+
+.seller-low-stock > p {
+  margin: 0;
+  color: #8a7652;
+  font-size: 11px;
+}
+
+.seller-low-stock article {
+  display: grid;
+  gap: 5px;
+  padding: 9px 0;
+  border-top: 1px solid #f0e4ce;
+  font-size: 12px;
+}
+
+.seller-low-stock article strong {
+  color: #303b50;
+}
+
+.seller-low-stock article span,
+.seller-low-stock article li {
+  color: #82530c;
+}
+
+.seller-low-stock article ul {
+  margin: 0;
+  padding-left: 18px;
 }

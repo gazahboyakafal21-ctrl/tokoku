@@ -24,7 +24,15 @@ class SellerListingController extends Controller
 
         $listings = Listing::query()
             ->where('shop_id', $shop->id)
-            ->with(['category:id,name,slug', 'images', 'productDetail', 'serviceDetail', 'variants'])
+            ->with([
+                'category:id,name,slug',
+                'images',
+                'productDetail',
+                'serviceDetail',
+                'variants',
+                'vehicleDetail',
+                'propertyDetail',
+            ])
             ->latest()
             ->paginate(20);
 
@@ -61,7 +69,7 @@ class SellerListingController extends Controller
             'status' => ['sometimes', 'in:draft,active,paused'],
             'condition' => ['required_if:type,product', 'nullable', 'in:new,like_new,good,fair'],
             'brand' => ['nullable', 'string', 'max:100'],
-            'stock' => ['required_if:type,product', 'nullable', 'integer', 'min:0', 'max:100000'],
+            'stock' => ['required_if:type,product', 'nullable', 'integer', 'min:1', 'max:100000'],
             'variant_options' => ['sometimes', 'array'],
             'variant_options.size' => ['sometimes', 'array', 'min:1', 'max:10'],
             'variant_options.size.*' => ['required', 'string', 'max:50', 'distinct'],
@@ -70,7 +78,7 @@ class SellerListingController extends Controller
             'variants' => ['sometimes', 'array', 'max:100'],
             'variants.*.size' => ['nullable', 'string', 'max:50'],
             'variants.*.color' => ['nullable', 'string', 'max:50'],
-            'variants.*.stock' => ['required', 'integer', 'min:0', 'max:100000'],
+            'variants.*.stock' => ['required', 'integer', 'min:1', 'max:100000'],
             'weight_grams' => ['nullable', 'integer', 'min:1', 'max:1000000'],
             'dp_percentage' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'free_revision_limit' => ['nullable', 'integer', 'min:0', 'max:100'],
@@ -79,9 +87,58 @@ class SellerListingController extends Controller
         ]);
 
         $category = Category::query()->with('parent')->findOrFail($validated['category_id']);
+        $categoryType = $category->parent?->type ?? $category->type;
+
+        if ($categoryType !== $validated['type']) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'category_id' => ['Kategori tidak sesuai dengan jenis produk atau layanan.'],
+            ]);
+        }
+
         $categorySlug = $category->parent?->slug ?? $category->slug;
         $isElectronics = $categorySlug === 'electronics';
         $isFashion = $categorySlug === 'fashion';
+        $isVehicle = $validated['type'] === 'product' && $categorySlug === 'vehicles';
+        $isProperty = $validated['type'] === 'product' && $categorySlug === 'assets';
+
+        $categorySpecificRules = [
+            'vehicle_brand' => $isVehicle ? ['required', 'string', 'max:100'] : ['prohibited'],
+            'vehicle_model' => $isVehicle ? ['required', 'string', 'max:100'] : ['prohibited'],
+            'vehicle_year' => $isVehicle
+                ? ['required', 'integer', 'min:1900', 'max:'.(now()->year + 1)]
+                : ['prohibited'],
+            'transmission' => $isVehicle
+                ? ['required', 'in:manual,automatic,cvt,other']
+                : ['prohibited'],
+            'fuel_type' => $isVehicle
+                ? ['required', 'in:petrol,diesel,hybrid,electric,other']
+                : ['prohibited'],
+            'mileage_km' => $isVehicle
+                ? ['required', 'integer', 'min:0', 'max:10000000']
+                : ['prohibited'],
+
+            'property_type' => $isProperty
+                ? ['required', 'in:house,land,building']
+                : ['prohibited'],
+            'land_area_sqm' => $isProperty
+                ? ['required', 'numeric', 'min:0.01', 'max:100000000']
+                : ['prohibited'],
+            'building_area_sqm' => $isProperty
+                ? ($request->input('property_type') === 'land'
+                    ? ['prohibited']
+                    : ['required', 'numeric', 'min:0.01', 'max:100000000'])
+                : ['prohibited'],
+            'bedrooms' => $isProperty
+                ? ['prohibited_unless:property_type,house', 'required_if:property_type,house', 'integer', 'min:0', 'max:1000']
+                : ['prohibited'],
+            'bathrooms' => $isProperty
+                ? ['prohibited_unless:property_type,house', 'required_if:property_type,house', 'integer', 'min:0', 'max:1000']
+                : ['prohibited'],
+            'location' => $isProperty ? ['required', 'string', 'max:255'] : ['prohibited'],
+            'address' => $isProperty ? ['nullable', 'string', 'max:2000'] : ['prohibited'],
+        ];
+
+        $validated = array_merge($validated, $request->validate($categorySpecificRules));
 
         if ($validated['type'] === 'product' && $isElectronics && trim((string) ($validated['brand'] ?? '')) === '') {
             throw \Illuminate\Validation\ValidationException::withMessages([
@@ -97,7 +154,15 @@ class SellerListingController extends Controller
             ]);
         }
 
-        $listing = DB::transaction(function () use ($shop, $validated, $request, $variantRows, $totalVariantStock) {
+        $listing = DB::transaction(function () use (
+            $shop,
+            $validated,
+            $request,
+            $variantRows,
+            $totalVariantStock,
+            $isVehicle,
+            $isProperty
+        ) {
             $shop = Shop::query()->lockForUpdate()->find($shop->id);
             if (! $shop?->isAvailable()) {
                 abort(403, 'Toko harus disetujui dan aktif sebelum dapat menambah produk atau layanan.');
@@ -139,6 +204,29 @@ class SellerListingController extends Controller
                 ]);
             }
 
+            if ($isVehicle) {
+                $listing->vehicleDetail()->create([
+                    'vehicle_brand' => $validated['vehicle_brand'],
+                    'vehicle_model' => $validated['vehicle_model'],
+                    'vehicle_year' => $validated['vehicle_year'],
+                    'transmission' => $validated['transmission'],
+                    'fuel_type' => $validated['fuel_type'],
+                    'mileage_km' => $validated['mileage_km'],
+                ]);
+            }
+
+            if ($isProperty) {
+                $listing->propertyDetail()->create([
+                    'property_type' => $validated['property_type'],
+                    'land_area_sqm' => $validated['land_area_sqm'],
+                    'building_area_sqm' => $validated['building_area_sqm'] ?? null,
+                    'bedrooms' => $validated['bedrooms'] ?? null,
+                    'bathrooms' => $validated['bathrooms'] ?? null,
+                    'location' => $validated['location'],
+                    'address' => $validated['address'] ?? null,
+                ]);
+            }
+
             foreach ($request->file('images', []) as $index => $image) {
                 $path = $image->store('listings', 'public');
                 $listing->images()->create([
@@ -154,7 +242,10 @@ class SellerListingController extends Controller
 
         return response()->json([
             'message' => 'Produk atau layanan berhasil dibuat.',
-            'listing' => $listing->load(['category', 'images', 'productDetail', 'serviceDetail', 'variants']),
+            'listing' => $listing->load([
+                'category', 'images', 'productDetail', 'serviceDetail', 'variants',
+                'vehicleDetail', 'propertyDetail',
+            ]),
         ], 201);
     }
 
@@ -177,11 +268,24 @@ class SellerListingController extends Controller
             'price' => ['sometimes', 'required', 'numeric', 'min:0'],
             'status' => ['sometimes', 'required', 'in:draft,active,paused'],
             'condition' => ['sometimes', 'in:new,like_new,good,fair'],
-            'stock' => ['sometimes', 'integer', 'min:0', 'max:100000'],
+            'stock' => ['sometimes', 'integer', 'min:1', 'max:100000'],
             'weight_grams' => ['nullable', 'integer', 'min:1', 'max:1000000'],
             'dp_percentage' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'free_revision_limit' => ['nullable', 'integer', 'min:0', 'max:100'],
         ]);
+
+        if (isset($validated['category_id'])) {
+            $category = Category::query()
+                ->with('parent')
+                ->findOrFail($validated['category_id']);
+            $categoryType = $category->parent?->type ?? $category->type;
+
+            if ($categoryType !== $listing->type) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'category_id' => ['Kategori tidak sesuai dengan jenis listing ini.'],
+                ]);
+            }
+        }
 
         DB::transaction(function () use ($listing, $validated, $shop) {
             $lockedShop = Shop::query()->lockForUpdate()->find($shop->id);
@@ -231,7 +335,10 @@ class SellerListingController extends Controller
 
         return response()->json([
             'message' => 'Produk atau layanan berhasil diperbarui.',
-            'listing' => $listing->load(['category', 'images', 'productDetail', 'serviceDetail', 'variants']),
+            'listing' => $listing->load([
+                'category', 'images', 'productDetail', 'serviceDetail', 'variants',
+                'vehicleDetail', 'propertyDetail',
+            ]),
         ]);
     }
 

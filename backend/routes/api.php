@@ -5,6 +5,8 @@ use App\Http\Controllers\Api\Admin\AdminInsightController;
 use App\Http\Controllers\Api\Admin\AdminPayoutController;
 use App\Http\Controllers\Api\Admin\ModerationController;
 use App\Http\Controllers\Api\Admin\PaymentGatewayController;
+use App\Http\Controllers\Api\Admin\ShippingController as AdminShippingController;
+use App\Http\Controllers\Api\Admin\VoucherController as AdminVoucherController;
 use App\Http\Controllers\Api\Admin\ShopApprovalController;
 use App\Http\Controllers\Api\Admin\SuspensionAppealController as AdminSuspensionAppealController;
 use App\Http\Controllers\Api\AuthController;
@@ -13,11 +15,15 @@ use App\Http\Controllers\Api\CartController;
 use App\Http\Controllers\Api\CatalogController;
 use App\Http\Controllers\Api\LegacyAccountVerificationController;
 use App\Http\Controllers\Api\OrderController;
+use App\Http\Controllers\Api\ShippingQuoteController;
+use App\Http\Controllers\Api\VoucherController;
 use App\Http\Controllers\Api\PasswordRecoveryController;
+use App\Http\Controllers\Api\PasswordChangeController;
 use App\Http\Controllers\Api\PhoneRecoveryController;
 use App\Http\Controllers\Api\ProfileController;
 use App\Http\Controllers\Api\RegionController;
 use App\Http\Controllers\Api\RegistrationController;
+use App\Http\Controllers\Api\SellerDashboardController;
 use App\Http\Controllers\Api\SellerListingController;
 use App\Http\Controllers\Api\ShopController;
 use App\Http\Controllers\Api\ShopReviewController;
@@ -51,6 +57,9 @@ Route::get('/regions/districts/{regencyId}', [RegionController::class, 'district
 Route::get('/regions/villages/{districtId}', [RegionController::class, 'villages']);
 
 Route::middleware(['auth:sanctum', 'account.active'])->group(function () {
+    Route::get('/payment/manual-transfer/instructions', [\App\Http\Controllers\Api\ManualTransferController::class, 'instructions']);
+    Route::post('/orders/{orderId}/manual-transfer-proof', [\App\Http\Controllers\Api\ManualTransferController::class, 'uploadProof'])
+        ->middleware('throttle:5,1');
     Route::prefix('admin')->middleware('admin')->group(function () {
         Route::get('/insights', [AdminInsightController::class, 'index']);
         Route::get('/payouts', [AdminPayoutController::class, 'index']);
@@ -62,6 +71,32 @@ Route::middleware(['auth:sanctum', 'account.active'])->group(function () {
         Route::get('/payment-gateways/audits', [PaymentGatewayController::class, 'audits']);
         Route::post('/payment-gateways', [PaymentGatewayController::class, 'store']);
         Route::put('/payment-gateways/{gatewayId}', [PaymentGatewayController::class, 'update']);
+        Route::get('/shipping/carriers', [AdminShippingController::class, 'carriers']);
+        Route::post('/shipping/carriers', [AdminShippingController::class, 'storeCarrier']);
+        Route::put('/shipping/carriers/{carrierId}', [AdminShippingController::class, 'updateCarrier'])->whereNumber('carrierId');
+        Route::get('/shipping/services', [AdminShippingController::class, 'services']);
+        Route::post('/shipping/services', [AdminShippingController::class, 'storeService']);
+        Route::put('/shipping/services/{serviceId}', [AdminShippingController::class, 'updateService'])->whereNumber('serviceId');
+        Route::get('/shipping/zones', [AdminShippingController::class, 'zones']);
+        Route::post('/shipping/zones', [AdminShippingController::class, 'storeZone']);
+        Route::put('/shipping/zones/{zoneId}', [AdminShippingController::class, 'updateZone'])->whereNumber('zoneId');
+        Route::post('/shipping/zones/{zoneId}/postcodes', [AdminShippingController::class, 'addPostcode'])->whereNumber('zoneId');
+        Route::delete('/shipping/zones/{zoneId}/postcodes/{postcodeId}', [AdminShippingController::class, 'deletePostcode'])->whereNumber('zoneId')->whereNumber('postcodeId');
+        Route::get('/shipping/rates', [AdminShippingController::class, 'rates']);
+        Route::post('/shipping/rates', [AdminShippingController::class, 'storeRate']);
+        Route::put('/shipping/rates/{rateId}', [AdminShippingController::class, 'updateRate'])->whereNumber('rateId');
+
+        Route::get('/vouchers', [AdminVoucherController::class, 'index']);
+        Route::post('/vouchers', [AdminVoucherController::class, 'store'])->middleware('throttle:10,1');
+        Route::put('/vouchers/{voucherId}', [AdminVoucherController::class, 'update'])
+            ->whereNumber('voucherId');
+
+        Route::get('/manual-transfers/account', [\App\Http\Controllers\Api\ManualTransferController::class, 'adminAccount']);
+        Route::put('/manual-transfers/account', [\App\Http\Controllers\Api\ManualTransferController::class, 'updateAccount']);
+        Route::get('/manual-transfers/proofs', [\App\Http\Controllers\Api\ManualTransferController::class, 'pendingProofs']);
+        Route::get('/manual-transfers/proofs/{proofId}/file', [\App\Http\Controllers\Api\ManualTransferController::class, 'proofFile']);
+        Route::post('/manual-transfers/proofs/{proofId}/approve', [\App\Http\Controllers\Api\ManualTransferController::class, 'approve']);
+        Route::post('/manual-transfers/proofs/{proofId}/reject', [\App\Http\Controllers\Api\ManualTransferController::class, 'reject']);
 
         Route::get('/shops', [ShopApprovalController::class, 'index']);
         Route::post('/shops/{shopId}/approve', [ShopApprovalController::class, 'approve']);
@@ -87,6 +122,8 @@ Route::middleware(['auth:sanctum', 'account.active'])->group(function () {
         ->whereNumber('conversationId')
         ->middleware('throttle:30,1');
     Route::get('/seller/shop', [ShopController::class, 'show']);
+    Route::post('/seller/shop/heartbeat', [SellerDashboardController::class, 'heartbeat'])->middleware('throttle:2,1');
+    Route::get('/seller/insights', [SellerDashboardController::class, 'insights']);
     Route::post('/seller/shop', [ShopController::class, 'store'])->middleware('throttle:5,1');
     Route::post('/seller/shop/suspension-appeals', [SuspensionAppealController::class, 'submitSuspendedShop'])
         ->middleware('throttle:3,1');
@@ -115,6 +152,9 @@ Route::middleware(['auth:sanctum', 'account.active'])->group(function () {
     Route::delete('/addresses/{addressId}', [AddressController::class, 'destroy']);
     Route::get('/orders', [OrderController::class, 'index']);
     Route::get('/orders/{orderId}', [OrderController::class, 'show']);
+    Route::get('/vouchers/my', [VoucherController::class, 'index']);
+    Route::post('/vouchers/claim', [VoucherController::class, 'claim'])->middleware('throttle:5,1');
+    Route::post('/shipping/quotes', [ShippingQuoteController::class, 'quote'])->middleware('throttle:20,1');
     Route::post('/orders/checkout', [OrderController::class, 'checkout']);
     Route::post('/orders/{orderId}/cancel', [OrderController::class, 'cancel']);
     Route::get('/catalog/shops/{shopId}/review-eligibility', [ShopReviewController::class, 'eligibility']);
@@ -125,4 +165,7 @@ Route::middleware(['auth:sanctum', 'account.active'])->group(function () {
     Route::put('/profile/phone', [ProfileController::class, 'updatePhone']);
     Route::post('/profile/avatar', [ProfileController::class, 'updateAvatar']);
     Route::delete('/profile/avatar', [ProfileController::class, 'deleteAvatar']);
+    Route::post('/profile/password/change/request', [PasswordChangeController::class, 'requestOtp'])->middleware('throttle:3,1');
+    Route::post('/profile/password/change/verify', [PasswordChangeController::class, 'verifyOtp'])->middleware('throttle:10,1');
+    Route::post('/profile/password/change/confirm', [PasswordChangeController::class, 'confirmChange'])->middleware('throttle:5,1');
 });

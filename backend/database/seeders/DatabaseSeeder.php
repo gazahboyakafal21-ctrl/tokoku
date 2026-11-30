@@ -2,7 +2,6 @@
 
 namespace Database\Seeders;
 
-use App\Models\Category;
 use App\Models\User;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
@@ -16,24 +15,7 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
-        foreach ([
-            ['Elektronik', 'electronics', 'product', 10],
-            ['Fashion', 'fashion', 'product', 20],
-            ['Buku', 'books', 'product', 30],
-            ['Rumah Tangga', 'home', 'product', 40],
-            ['Jasa Edukasi', 'education', 'service', 50],
-            ['Lainnya', 'others', 'product', 60],
-        ] as [$name, $slug, $type, $sort]) {
-            Category::query()->updateOrCreate(
-                ['slug' => $slug],
-                [
-                    'name' => $name,
-                    'type' => $type,
-                    'is_active' => true,
-                    'sort_order' => $sort,
-                ]
-            );
-        }
+        $this->call(CategorySeeder::class);
 
         if (! User::query()->where('email', 'test@example.com')->exists()) {
             User::factory()->create([

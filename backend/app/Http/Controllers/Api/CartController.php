@@ -21,6 +21,7 @@ class CartController extends Controller
                 ->whereHas('shop', fn ($shop) => $shop
                     ->where('status', 'active')
                     ->whereNull('suspended_at')))
+            ->orderBy('id')
             ->with([
                 'listing.shop:id,name,slug,status',
                 'listing.category:id,name',

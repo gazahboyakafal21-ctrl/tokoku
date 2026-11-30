@@ -3,6 +3,14 @@
 namespace Tests\Feature;
 
 use App\Models\Category;
+use App\Models\ShippingZonePostcode;
+use App\Models\ShippingZone;
+use App\Models\ShippingService;
+use App\Models\ShippingRate;
+use App\Models\ShippingCarrier;
+use App\Models\VoucherClaim;
+use App\Models\Voucher;
+use App\Models\Order;
 use App\Models\PaymentGatewayConfig;
 use App\Models\PlatformCommission;
 use App\Models\Review;
@@ -35,6 +43,43 @@ class MarketplaceFeatureTest extends TestCase
                 'iris_approver_key' => 'sandbox-iris-approver',
             ],
             'payment_methods' => ['snap'],
+        ]);
+
+        DB::table('platform_settings')->updateOrInsert(
+            ['setting_key' => 'midtrans_checkout_enabled'],
+            [
+                'setting_value' => json_encode(['enabled' => true]),
+                'description' => 'Flag aktivasi checkout Midtrans untuk pengujian.',
+                'updated_by' => null,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]
+        );
+    }
+
+
+    private function attachReservedVoucher(Order $order, User $buyer): VoucherClaim
+    {
+        $voucher = Voucher::query()->create([
+            'code' => 'TEST'.Str::upper(Str::random(10)),
+            'name' => 'Voucher Test 50%',
+            'discount_type' => 'shipping_percent',
+            'discount_value' => 50,
+            'max_discount_amount' => 5000,
+            'max_claims' => 100,
+            'new_user_only' => true,
+            'starts_at' => now()->subDay(),
+            'ends_at' => now()->addMonth(),
+            'is_active' => true,
+        ]);
+
+        return VoucherClaim::query()->create([
+            'voucher_id' => $voucher->id,
+            'user_id' => $buyer->id,
+            'claimed_at' => now(),
+            'used_order_id' => $order->id,
+            'shipping_amount' => 20000,
+            'discount_amount' => 5000,
         ]);
     }
 
@@ -71,6 +116,59 @@ class MarketplaceFeatureTest extends TestCase
         ]);
 
         return [$user, $shop, $category];
+    }
+
+    private function shippingRateFor(Shop $shop): int
+    {
+        // Pastikan produk dalam fixture memiliki berat yang valid.
+        foreach ($shop->listings()->where('type', 'product')->with('productDetail')->get() as $listing) {
+            $detail = $listing->productDetail;
+
+            if ($detail && (int) $detail->weight_grams <= 0) {
+                $detail->forceFill(['weight_grams' => 1000])->save();
+            }
+        }
+
+        $zone = ShippingZone::query()->create([
+            'code' => 'TEST-' . Str::upper(Str::random(8)),
+            'name' => 'Zona Pengiriman Test',
+            'is_active' => true,
+        ]);
+
+        ShippingZonePostcode::query()->create([
+            'shipping_zone_id' => $zone->id,
+            'postal_code' => '42111',
+        ]);
+
+        $carrier = ShippingCarrier::query()->create([
+            'code' => 'test-' . Str::lower(Str::random(8)),
+            'name' => 'Kurir Test',
+            'is_active' => true,
+        ]);
+
+        $service = ShippingService::query()->create([
+            'carrier_id' => $carrier->id,
+            'code' => 'REG',
+            'name' => 'Reguler Test',
+            'weight_rounding_grams' => 500,
+            'is_active' => true,
+        ]);
+
+        $rate = ShippingRate::query()->create([
+            'shipping_service_id' => $service->id,
+            'origin_zone_id' => $zone->id,
+            'destination_zone_id' => $zone->id,
+            'min_weight_grams' => 0,
+            'max_weight_grams' => null,
+            'price' => 20000,
+            'effective_from' => today()->toDateString(),
+            'effective_until' => null,
+            'source_url' => 'https://example.com/test-shipping-rate',
+            'verified_at' => now()->subMinute(),
+            'is_active' => true,
+        ]);
+
+        return $rate->id;
     }
 
     private function sellerOrderFor(User $buyer, Shop $shop, string $status = 'completed'): int
@@ -180,15 +278,178 @@ class MarketplaceFeatureTest extends TestCase
             ->assertJsonPath('items.1.listing.type', 'service')
             ->assertJsonPath('items.1.listing.service_detail.dp_percentage', '25.00');
 
+        $shippingRateId = $this->shippingRateFor($shop);
         $checkout = $this->actingAs($buyer, 'sanctum')
-            ->postJson('/api/orders/checkout', ['address_id' => $address->id])
+            ->postJson('/api/orders/checkout', [
+                'address_id' => $address->id,
+                'shipping_rate_ids' => [$shop->id => $shippingRateId],
+            ])
             ->assertCreated()
-            ->assertJsonPath('order.grand_total', '300000.00')
-            ->assertJsonPath('order.payments.0.amount', '150000.00');
+            ->assertJsonPath('order.subtotal', '300000.00')
+            ->assertJsonPath('order.service_fee_total', '5000.00')
+            ->assertJsonPath('order.grand_total', '325000.00')
+            ->assertJsonPath('order.payments.0.amount', '175000.00');
 
         Http::assertSent(fn ($request) => $request->url() === 'https://app.sandbox.midtrans.com/snap/v1/transactions'
-            && $request['transaction_details']['gross_amount'] === 150000);
+            && $request['transaction_details']['gross_amount'] === 175000);
         $this->assertSame(0, $buyer->cart->items()->count());
+    }
+
+
+    public function test_checkout_recalculates_shipping_and_voucher_from_database(): void
+    {
+        $this->enableMidtrans();
+
+        Http::fake([
+            'https://app.sandbox.midtrans.com/snap/v1/transactions' => Http::response([
+                'token' => 'shipping-voucher-token',
+                'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v2/vtweb/shipping-voucher-token',
+            ], 201),
+        ]);
+
+        [$seller, $shop, $category] = $this->activeSeller();
+
+        $listing = $shop->listings()->create([
+            'category_id' => $category->id,
+            'type' => 'product',
+            'title' => 'Produk Checkout Ongkir',
+            'slug' => 'produk-checkout-ongkir',
+            'description' => 'Produk untuk pengujian ongkir dan voucher.',
+            'price' => 100000,
+            'status' => 'active',
+        ]);
+
+        $listing->productDetail()->create([
+            'condition' => 'good',
+            'stock' => 3,
+            'weight_grams' => 1001,
+        ]);
+
+        $buyer = User::factory()->create([
+            'role' => 'member',
+            'status' => 'active',
+        ]);
+
+        $address = $buyer->addresses()->create([
+            'label' => 'Rumah',
+            'recipient_name' => 'Pembeli Test',
+            'phone' => '+628111111111',
+            'province' => 'BANTEN',
+            'city' => 'KOTA SERANG',
+            'district' => 'SERANG',
+            'subdistrict' => 'CIPARE',
+            'postal_code' => '42112',
+            'address_line' => 'Jl. Checkout No. 1',
+            'is_default' => true,
+        ]);
+
+        $origin = ShippingZone::query()->create([
+            'code' => 'CHECKOUT-ORIGIN',
+            'name' => 'Zona Asal Checkout',
+            'is_active' => true,
+        ]);
+
+        $destination = ShippingZone::query()->create([
+            'code' => 'CHECKOUT-DESTINATION',
+            'name' => 'Zona Tujuan Checkout',
+            'is_active' => true,
+        ]);
+
+        ShippingZonePostcode::query()->create([
+            'shipping_zone_id' => $origin->id,
+            'postal_code' => '42111',
+        ]);
+
+        ShippingZonePostcode::query()->create([
+            'shipping_zone_id' => $destination->id,
+            'postal_code' => '42112',
+        ]);
+
+        $carrier = ShippingCarrier::query()->create([
+            'code' => 'checkout-carrier',
+            'name' => 'Kurir Checkout Test',
+            'is_active' => true,
+        ]);
+
+        $service = ShippingService::query()->create([
+            'carrier_id' => $carrier->id,
+            'code' => 'REG',
+            'name' => 'Reguler',
+            'weight_rounding_grams' => 500,
+            'is_active' => true,
+        ]);
+
+        $rate = ShippingRate::query()->create([
+            'shipping_service_id' => $service->id,
+            'origin_zone_id' => $origin->id,
+            'destination_zone_id' => $destination->id,
+            'min_weight_grams' => 1500,
+            'max_weight_grams' => 2000,
+            'price' => 20000,
+            'effective_from' => today()->toDateString(),
+            'effective_until' => null,
+            'source_url' => 'https://carrier.example/verified-tariff',
+            'verified_at' => now()->subMinute(),
+            'is_active' => true,
+        ]);
+
+        $voucher = Voucher::query()->create([
+            'code' => 'CHECKOUT50',
+            'name' => 'Voucher Gratis Ongkir 50%',
+            'discount_type' => 'shipping_percent',
+            'discount_value' => 50,
+            'max_discount_amount' => 5000,
+            'max_claims' => 100,
+            'new_user_only' => true,
+            'starts_at' => now()->subDay(),
+            'ends_at' => now()->addMonth(),
+            'is_active' => true,
+        ]);
+
+        $claim = VoucherClaim::query()->create([
+            'voucher_id' => $voucher->id,
+            'user_id' => $buyer->id,
+            'claimed_at' => now(),
+            'discount_amount' => 0,
+        ]);
+
+        $response = $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/orders/checkout', [
+                'address_id' => $address->id,
+                'listing_id' => $listing->id,
+                'quantity' => 1,
+                'shipping_rate_ids' => [
+                    $shop->id => $rate->id,
+                ],
+                'voucher_claim_id' => $claim->id,
+            ])
+            ->assertCreated()
+            ->assertJsonPath('order.subtotal', '100000.00')
+            ->assertJsonPath('order.shipping_total', '20000.00')
+            ->assertJsonPath('order.discount_total', '5000.00')
+            ->assertJsonPath('order.voucher_code', 'CHECKOUT50')
+            ->assertJsonPath('order.voucher_discount_total', '5000.00')
+            ->assertJsonPath('order.service_fee_total', '5000.00')
+            ->assertJsonPath('order.grand_total', '120000.00')
+            ->assertJsonPath('order.seller_orders.0.shipping_fee', '20000.00')
+            ->assertJsonPath('order.seller_orders.0.shipping_details.rate_id', $rate->id)
+            ->assertJsonPath('order.seller_orders.0.total_amount', '100000.00')
+            ->assertJsonPath('order.payments.0.amount', '120000.00');
+
+        $orderId = $response->json('order.id');
+
+        $this->assertDatabaseHas('voucher_claims', [
+            'id' => $claim->id,
+            'used_order_id' => $orderId,
+            'shipping_amount' => 20000,
+            'discount_amount' => 5000,
+            'used_at' => null,
+        ]);
+
+        Http::assertSent(fn ($request) =>
+            $request->url() === 'https://app.sandbox.midtrans.com/snap/v1/transactions'
+            && $request['transaction_details']['gross_amount'] === 120000
+        );
     }
 
     public function test_public_catalog_search_finds_active_shops_and_hides_suspended_or_pending_shops(): void
@@ -699,8 +960,12 @@ class MarketplaceFeatureTest extends TestCase
             ->assertUnprocessable()
             ->assertJsonValidationErrors('quantity');
 
+        $shippingRateId = $this->shippingRateFor($shop);
         $checkout = $this->actingAs($buyer, 'sanctum')
-            ->postJson('/api/orders/checkout', ['address_id' => $address->id])
+            ->postJson('/api/orders/checkout', [
+                'address_id' => $address->id,
+                'shipping_rate_ids' => [$shop->id => $shippingRateId],
+            ])
             ->assertCreated()
             ->assertJsonPath('order.seller_orders.0.items.0.attributes.size', 'S')
             ->assertJsonPath('order.seller_orders.0.items.0.attributes.color', 'Hitam');
@@ -714,6 +979,7 @@ class MarketplaceFeatureTest extends TestCase
         $this->actingAs($buyer, 'sanctum')
             ->postJson('/api/orders/checkout', [
                 'address_id' => $address->id,
+                'shipping_rate_ids' => [$shop->id => $shippingRateId],
                 'listing_id' => $listing->id,
                 'quantity' => 1,
             ])
@@ -723,6 +989,7 @@ class MarketplaceFeatureTest extends TestCase
         $directCheckout = $this->actingAs($buyer, 'sanctum')
             ->postJson('/api/orders/checkout', [
                 'address_id' => $address->id,
+                'shipping_rate_ids' => [$shop->id => $shippingRateId],
                 'listing_id' => $listing->id,
                 'variant_id' => $sizeSBlack->id,
                 'quantity' => 1,
@@ -738,7 +1005,7 @@ class MarketplaceFeatureTest extends TestCase
             'transaction_id' => 'MIDTRANS-VARIANT-EXPIRY-1',
             'transaction_status' => 'expire',
             'status_code' => '200',
-            'gross_amount' => '50000.00',
+            'gross_amount' => '72500.00',
         ];
         $expiryPayload['signature_key'] = hash(
             'sha512',
@@ -838,9 +1105,26 @@ class MarketplaceFeatureTest extends TestCase
             ->assertOk()
             ->assertJsonPath('count', 2);
 
+        DB::table('platform_settings')->updateOrInsert(
+            ['setting_key' => 'manual_transfer_account'],
+            [
+                'setting_value' => json_encode([
+                    'bank_name' => 'Bank Test',
+                    'account_number' => '1234567890',
+                    'account_holder' => 'SiTOKO Test',
+                ]),
+                'description' => 'Rekening dummy untuk pengujian.',
+                'updated_by' => null,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]
+        );
+
+        $shippingRateId = $this->shippingRateFor($shop);
         $this->actingAs($buyer, 'sanctum')
             ->postJson('/api/orders/checkout', [
                 'address_id' => $address->id,
+                'shipping_rate_ids' => [$shop->id => $shippingRateId],
                 'payment_method' => 'manual',
             ])
             ->assertCreated()
@@ -900,9 +1184,11 @@ class MarketplaceFeatureTest extends TestCase
             ->postJson('/api/cart/items', ['listing_id' => $cartListing->id])
             ->assertOk();
 
+        $shippingRateId = $this->shippingRateFor($shop);
         $this->actingAs($buyer, 'sanctum')
             ->postJson('/api/orders/checkout', [
                 'address_id' => $address->id,
+                'shipping_rate_ids' => [$shop->id => $shippingRateId],
                 'listing_id' => $buyNowListing->id,
                 'quantity' => 2,
             ])
@@ -928,6 +1214,7 @@ class MarketplaceFeatureTest extends TestCase
             'payment_status' => 'pending',
             'status' => 'pending',
         ]);
+        $voucherClaim = $this->attachReservedVoucher($order, $buyer);
         $sellerOrder = SellerOrder::query()->create([
             'order_id' => $order->id,
             'shop_id' => $shop->id,
@@ -970,6 +1257,8 @@ class MarketplaceFeatureTest extends TestCase
         $this->postJson('/api/payments/midtrans/notification', $payload)->assertOk();
 
         $this->assertSame('paid', $order->fresh()->payment_status);
+        $this->assertNotNull($voucherClaim->fresh()->used_at);
+        $this->assertSame($order->id, $voucherClaim->fresh()->used_order_id);
         $this->assertSame('paid', $order->payments()->firstOrFail()->status);
         $this->assertSame(95000.0, (float) SellerWallet::query()->where('shop_id', $shop->id)->value('available_balance'));
         $this->assertDatabaseCount('seller_ledger_entries', 1);
@@ -1000,6 +1289,7 @@ class MarketplaceFeatureTest extends TestCase
             'payment_status' => 'pending',
             'status' => 'pending',
         ]);
+        $voucherClaim = $this->attachReservedVoucher($order, $buyer);
         $sellerOrder = SellerOrder::query()->create([
             'order_id' => $order->id,
             'shop_id' => $shop->id,
@@ -1041,6 +1331,8 @@ class MarketplaceFeatureTest extends TestCase
 
         $this->assertSame('cancelled', $sellerOrder->fresh()->status);
         $this->assertSame('paid', $order->fresh()->payment_status);
+        $this->assertNull($voucherClaim->fresh()->used_at);
+        $this->assertNull($voucherClaim->fresh()->used_order_id);
         $this->assertDatabaseHas('refunds', [
             'order_id' => $order->id,
             'payment_id' => $order->payments()->firstOrFail()->id,
@@ -1524,9 +1816,11 @@ class MarketplaceFeatureTest extends TestCase
             'is_default' => true,
         ]);
 
+        $shippingRateId = $this->shippingRateFor($shop);
         $this->actingAs($buyer, 'sanctum')
             ->postJson('/api/orders/checkout', [
                 'address_id' => $address->id,
+                'shipping_rate_ids' => [$shop->id => $shippingRateId],
                 'listing_id' => $listing->id,
                 'quantity' => 1,
             ])
@@ -1577,16 +1871,18 @@ class MarketplaceFeatureTest extends TestCase
             'is_default' => true,
         ]);
 
+        $shippingRateId = $this->shippingRateFor($shop);
         $this->actingAs($buyer, 'sanctum')
             ->postJson('/api/orders/checkout', [
                 'address_id' => $address->id,
+                'shipping_rate_ids' => [$shop->id => $shippingRateId],
                 'listing_id' => $listing->id,
                 'quantity' => 1,
             ])
             ->assertStatus(502)
             ->assertJsonPath(
                 'message',
-                'Midtrans merespons tetapi SiToko.id tidak menerima link pembayaran yang valid. Periksa riwayat pesanan sebelum mencoba lagi.'
+                'Midtrans merespons tetapi SiTOKO - Serba Ada tidak menerima link pembayaran yang valid. Periksa riwayat pesanan sebelum mencoba lagi.'
             )
             ->assertJsonStructure(['order_number']);
 
@@ -1631,9 +1927,11 @@ class MarketplaceFeatureTest extends TestCase
             'is_default' => true,
         ]);
 
+        $shippingRateId = $this->shippingRateFor($shop);
         $this->actingAs($buyer, 'sanctum')
             ->postJson('/api/orders/checkout', [
                 'address_id' => $address->id,
+                'shipping_rate_ids' => [$shop->id => $shippingRateId],
                 'listing_id' => $listing->id,
                 'quantity' => 1,
             ])
@@ -1697,6 +1995,8 @@ class MarketplaceFeatureTest extends TestCase
             'status' => 'pending',
         ]);
 
+        $voucherClaim = $this->attachReservedVoucher($order, $buyer);
+
         $this->actingAs($buyer, 'sanctum')
             ->postJson("/api/orders/{$order->id}/cancel")
             ->assertOk()
@@ -1707,6 +2007,10 @@ class MarketplaceFeatureTest extends TestCase
         $this->assertSame('cancelled', $sellerOrder->fresh()->status);
         $this->assertSame('failed', $order->payments()->firstOrFail()->status);
         $this->assertSame(2, $productDetail->fresh()->stock);
+        $this->assertNull($voucherClaim->fresh()->used_order_id);
+        $this->assertNull($voucherClaim->fresh()->used_at);
+        $this->assertNull($voucherClaim->fresh()->shipping_amount);
+        $this->assertSame(0.0, (float) $voucherClaim->fresh()->discount_amount);
     }
 
     public function test_customer_cannot_cancel_another_users_order_or_a_paid_order(): void

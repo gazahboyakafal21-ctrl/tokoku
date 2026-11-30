@@ -84,7 +84,7 @@ function App() {
             <div className="hero-content">
               <div className="hero-eyebrow"><ShieldCheck size={15} /> Toko aktif dan produk tersedia</div>
               <h1>Belanja dari toko pilihan. <span>Temukan yang kamu butuhkan.</span></h1>
-              <p>Jelajahi barang tersedia dan layanan edukasi dari berbagai toko di SiToko.id.</p>
+              <p>Jelajahi barang tersedia dan layanan edukasi dari berbagai toko di SiTOKO - Serba Ada.</p>
               <div className="hero-buttons">
                 <Link to="/products" className="primary-button">Jelajahi Produk <ArrowRight size={17} /></Link>
                 <Link to="/services" className="secondary-button"><GraduationCap size={17} /> Lihat Layanan</Link>
@@ -94,7 +94,7 @@ function App() {
                 <span><strong>Belanja dari toko aktif</strong><br />Produk ditampilkan saat stok tersedia</span>
               </div>
             </div>
-            <div className="hero-art" role="group" aria-label="Pilihan kategori SiToko.id">
+            <div className="hero-art" role="group" aria-label="Pilihan kategori SiTOKO - Serba Ada">
               <div className="hero-main-card">
                 <div className="hero-card-top">
                   <span className="hero-card-label">RUANG PILIHAN SITOKO</span>
@@ -110,7 +110,7 @@ function App() {
                   <div
                     className="hero-showcase-illustration"
                     role="img"
-                    aria-label="Ilustrasi etalase SiToko.id"
+                    aria-label="Ilustrasi etalase SiTOKO - Serba Ada"
                   >
                     <div className="hero-illustration-glow" />
                     <span className="hero-illustration-shop"><Store size={39} /></span>
@@ -200,7 +200,7 @@ function App() {
             <div>
               <span className="section-kicker">LAYANAN EDUKASI</span>
               <h2>Temukan layanan belajar dan kreativitas dari berbagai toko.</h2>
-              <p>Lihat semua layanan yang tersedia di katalog SiToko.id.</p>
+              <p>Lihat semua layanan yang tersedia di katalog SiTOKO - Serba Ada.</p>
             </div>
             <Link to="/services" className="seller-cta">Lihat semua layanan <ArrowRight size={17} /></Link>
           </div>

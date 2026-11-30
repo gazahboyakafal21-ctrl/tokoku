@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   Store,
@@ -15,9 +15,16 @@ import api from '../lib/api'
 import SellerInventoryPanel from '../components/SellerInventoryPanel.jsx'
 import './SellerPages.css'
 
+const formatInsightCurrency = (value) => (
+  `Rp${Number(value || 0).toLocaleString('id-ID', { maximumFractionDigits: 0 })}`
+)
+
 function SellerDashboardPage() {
   const navigate = useNavigate()
   const [shop, setShop] = useState(null)
+  const [insights, setInsights] = useState(null)
+  const [insightsLoading, setInsightsLoading] = useState(false)
+  const [insightsError, setInsightsError] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [suspensionReason, setSuspensionReason] = useState('')
@@ -56,6 +63,37 @@ function SellerDashboardPage() {
   const isEwalletPayout = ['gopay', 'ovo'].includes(payoutForm.bank_code)
   const isShopSuspended = Boolean(shop?.suspended_at) || shop?.status === 'suspended'
 
+  const refreshInsights = useCallback(async () => {
+    setInsightsLoading(true)
+    setInsightsError('')
+    try {
+      const { data } = await api.get('/seller/insights')
+      setInsights(data)
+    } catch (error) {
+      setInsightsError(error.response?.data?.message || 'Insight toko gagal dimuat.')
+    } finally {
+      setInsightsLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!shop?.id || shop.status !== 'active' || isShopSuspended) return undefined
+
+    const sendHeartbeat = () => {
+      if (document.visibilityState !== 'visible') return
+      api.post('/seller/shop/heartbeat').catch(() => {})
+    }
+
+    sendHeartbeat()
+    const interval = window.setInterval(sendHeartbeat, 60000)
+    document.addEventListener('visibilitychange', sendHeartbeat)
+
+    return () => {
+      window.clearInterval(interval)
+      document.removeEventListener('visibilitychange', sendHeartbeat)
+    }
+  }, [shop?.id, shop?.status, isShopSuspended])
+
   useEffect(() => {
     if (!sessionStorage.getItem('tokoku_token')) {
       navigate('/auth?redirect=/seller/dashboard', { replace: true })
@@ -80,6 +118,9 @@ function SellerDashboardPage() {
           }))
         }
         setLoading(false)
+        if (data.shop.status === 'active' && !data.shop.suspended_at) {
+          refreshInsights()
+        }
       })
       .catch((err) => {
         if (err.response?.status === 401) {
@@ -91,7 +132,7 @@ function SellerDashboardPage() {
         setError(err.response?.data?.message || 'Gagal memuat toko.')
         setLoading(false)
       })
-  }, [navigate])
+  }, [navigate, refreshInsights])
 
   const submitShopAppeal = async (event) => {
     event.preventDefault()
@@ -229,7 +270,7 @@ function SellerDashboardPage() {
         <span className="seller-brand">
           <Store size={19} />
           <span className="seller-brand-copy">
-            <strong>SiToko.id</strong>
+            <strong>SiTOKO - Serba Ada</strong>
             <small>Serba Ada</small>
           </span>
         </span>
@@ -292,7 +333,7 @@ function SellerDashboardPage() {
                       ? 'Toko tidak tampil di katalog dan tidak dapat menerima pesanan.'
                       : shop?.status === 'active'
                         ? 'Etalasemu sudah siap menyambut pelanggan.'
-                        : 'Tim SiToko.id sedang meninjau informasi tokomu.'}
+                        : 'Tim SiTOKO - Serba Ada sedang meninjau informasi tokomu.'}
                   </p>
                 </div>
               </div>
@@ -301,7 +342,7 @@ function SellerDashboardPage() {
             {isShopSuspended ? (
               <div className="seller-suspension-alert" role="alert">
                 <strong>Alasan penangguhan dari administrator</strong>
-                <p>{shop?.suspension_reason || 'Hubungi tim SiToko.id untuk informasi lebih lanjut.'}</p>
+                <p>{shop?.suspension_reason || 'Hubungi tim SiTOKO - Serba Ada untuk informasi lebih lanjut.'}</p>
                 {shopAppealSubmitted ? (
                   <p className="seller-appeal-confirmation" role="status">
                     {shopAppealNotice || 'Permohonan pembukaan toko sudah tercatat dan menunggu peninjauan administrator.'}
@@ -516,6 +557,93 @@ function SellerDashboardPage() {
               </form>
             ) : (
               <div className="seller-dashboard-workspace">
+                {shop?.status === 'active' && !isShopSuspended && (
+                  <section className="seller-insights-panel" aria-label="Insight toko">
+                    <div className="seller-insights-header">
+                      <div>
+                        <span className="seller-eyebrow">RINGKASAN USAHA</span>
+                        <h2>Performa tokomu</h2>
+                        <p>Statistik transaksi dan pendapatan tokomu.</p>
+                      </div>
+                      <button
+                        type="button"
+                        className="seller-insights-refresh"
+                        onClick={refreshInsights}
+                        disabled={insightsLoading}
+                      >
+                        {insightsLoading ? 'Memuat...' : 'Perbarui'}
+                      </button>
+                    </div>
+
+                    {insightsError && (
+                      <p className="seller-insights-error" role="alert">{insightsError}</p>
+                    )}
+                    {insightsLoading && !insights && (
+                      <p className="seller-insights-empty">Memuat insight toko...</p>
+                    )}
+
+                    {insights && (
+                      <>
+                        <div className="seller-insights-grid">
+                          <article className="seller-insight-stat">
+                            <span>Produk aktif</span>
+                            <strong>{insights.listing_summary.products}</strong>
+                          </article>
+                          <article className="seller-insight-stat">
+                            <span>Layanan aktif</span>
+                            <strong>{insights.listing_summary.services}</strong>
+                          </article>
+                          <article className="seller-insight-stat">
+                            <span>Pesanan terbayar</span>
+                            <strong>{insights.sales.paid_order_count}</strong>
+                            <small>{formatInsightCurrency(insights.sales.paid_sales_total)} nilai pesanan</small>
+                          </article>
+                          <article className="seller-insight-stat">
+                            <span>Item terjual</span>
+                            <strong>{insights.sales.items_sold}</strong>
+                            <small>{insights.sales.completed_order_count} pesanan selesai</small>
+                          </article>
+                          <article className="seller-insight-stat">
+                            <span>Pendapatan terselesaikan</span>
+                            <strong>{formatInsightCurrency(insights.income.settled_total)}</strong>
+                            <small>Akumulasi kredit settlement ledger</small>
+                          </article>
+                          <article className="seller-insight-stat">
+                            <span>Saldo tersedia</span>
+                            <strong>{formatInsightCurrency(insights.income.available_balance)}</strong>
+                            <small>Saldo wallet saat ini</small>
+                          </article>
+                        </div>
+
+                        <div className="seller-insights-top-items">
+                          <h3>Produk dan layanan terlaris</h3>
+                          {insights.top_items?.length ? (
+                            <div className="seller-insights-item-list">
+                              {insights.top_items.map((item, index) => (
+                                <div
+                                  className="seller-insights-item"
+                                  key={`${item.listing_type}-${item.listing_id ?? index}`}
+                                >
+                                  <div>
+                                    <strong>{item.listing_title}</strong>
+                                    <small>{item.listing_type === 'service' ? 'Layanan' : 'Produk'}</small>
+                                  </div>
+                                  <div className="seller-insights-item-total">
+                                    <strong>{item.quantity_sold} terjual</strong>
+                                    <small>{formatInsightCurrency(item.sales_amount)}</small>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="seller-insights-empty">Belum ada penjualan terbayar.</p>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </section>
+                )}
+
                 <div className="seller-dashboard-details">
                   {shop?.description && (
                     <section className="seller-description">

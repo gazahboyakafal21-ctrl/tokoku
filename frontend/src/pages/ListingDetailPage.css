@@ -81,3 +81,6 @@
   .shop-rating-summary { align-self: flex-start; }
   .detail-recommendations .product-grid { gap: 11px; }
 }
+
+
+.listing-detail-shop .shop-presence { margin-left: 5px; }

@@ -41,6 +41,12 @@ function CartPage() {
   const [selectedAddress, setSelectedAddress] = useState('')
   const [showAddressForm, setShowAddressForm] = useState(false)
   const [checkingOut, setCheckingOut] = useState(false)
+  const [voucherCode, setVoucherCode] = useState('')
+  const [myVouchers, setMyVouchers] = useState([])
+  const [claimingVoucher, setClaimingVoucher] = useState(false)
+  const [shippingQuoteState, setShippingQuoteState] = useState(null)
+  const [selectedShippingRatesState, setSelectedShippingRatesState] = useState(null)
+  const [selectedVoucherClaimId, setSelectedVoucherClaimId] = useState('')
   const [regionLoading, setRegionLoading] = useState(false)
   const [regions, setRegions] = useState({
     provinces: [],
@@ -65,7 +71,6 @@ function CartPage() {
   const {
     cart,
     cartCount,
-    cartSubtotal,
     updateQuantity,
     removeFromCart,
   } = useCart()
@@ -110,6 +115,22 @@ function CartPage() {
       setAddresses(rows)
       setSelectedAddress(String(rows.find((address) => address.is_default)?.id || rows[0]?.id || ''))
     }).catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    if (!sessionStorage.getItem('tokoku_token')) return undefined
+
+    let active = true
+
+    api.get('/vouchers/my')
+      .then(({ data }) => {
+        if (active) setMyVouchers(data.vouchers || [])
+      })
+      .catch(() => {})
+
+    return () => {
+      active = false
+    }
   }, [])
 
   useEffect(() => {
@@ -236,6 +257,42 @@ function CartPage() {
     showToast('Produk berhasil dihapus dari keranjang.', 'success')
   }
 
+  const handleClaimVoucher = async (event) => {
+    event.preventDefault()
+
+    if (!sessionStorage.getItem('tokoku_token')) {
+      const redirect = buySlug ? `/cart?buy=${encodeURIComponent(buySlug)}` : '/cart'
+      navigate(`/auth?redirect=${encodeURIComponent(redirect)}`)
+      showToast('Login terlebih dahulu untuk mengklaim voucher.', 'info')
+      return
+    }
+
+    const code = voucherCode.trim().toUpperCase()
+    if (!code) {
+      showToast('Masukkan kode voucher terlebih dahulu.', 'info')
+      return
+    }
+
+    setClaimingVoucher(true)
+    try {
+      const { data } = await api.post('/vouchers/claim', { code })
+      setMyVouchers((current) => [
+        data.claim,
+        ...current.filter((claim) => claim.id !== data.claim.id),
+      ])
+      setVoucherCode('')
+      showToast(data.message || 'Voucher berhasil diklaim.', 'success')
+    } catch (error) {
+      const message =
+        error.response?.data?.errors?.code?.[0] ||
+        error.response?.data?.message ||
+        'Voucher belum dapat diklaim.'
+      showToast(message, 'error')
+    } finally {
+      setClaimingVoucher(false)
+    }
+  }
+
   const handleCheckout = () => {
     if (!sessionStorage.getItem('tokoku_token')) {
       const redirect = buySlug ? `/cart?buy=${encodeURIComponent(buySlug)}` : '/cart'
@@ -255,10 +312,54 @@ function CartPage() {
       return
     }
 
+    if (checkoutProductSubtotal > 0) {
+      if (shippingLoading || !shippingQuote) {
+        showToast('Tarif pengiriman belum selesai dimuat.', 'info')
+        return
+      }
+
+      const groups = shippingQuote.groups || []
+      const missingGroup = groups.find((group) =>
+        !group.available || !group.options?.some(
+          (option) =>
+            Number(option.rate_id) ===
+            Number(selectedShippingRates[group.shop_id])
+        )
+      )
+
+      if (!groups.length || missingGroup) {
+        showToast(
+          missingGroup
+            ? `Pilih kurir untuk toko ${missingGroup.shop_name}.`
+            : 'Pilihan pengiriman belum tersedia.',
+          'info'
+        )
+        return
+      }
+    }
+
     setCheckingOut(true)
     const checkoutPayload = {
       address_id: Number(selectedAddress),
       notes: '',
+      payment_method: 'manual_transfer',
+    }
+
+    if (checkoutProductSubtotal > 0 && shippingQuote) {
+      checkoutPayload.shipping_rate_ids = Object.fromEntries(
+        shippingQuote.groups.map((group) => [
+          String(group.shop_id),
+          Number(selectedShippingRates[group.shop_id]),
+        ])
+      )
+    }
+
+    if (
+      checkoutProductSubtotal > 0 &&
+      selectedShippingTotal > 0 &&
+      selectedVoucherClaim
+    ) {
+      checkoutPayload.voucher_claim_id = selectedVoucherClaim.id
     }
     if (buySlug && directListing) {
       checkoutPayload.listing_id = directListing.id
@@ -268,7 +369,7 @@ function CartPage() {
 
     api.post('/orders/checkout', checkoutPayload).then(({ data }) => {
       showToast(`Pesanan ${data.order.order_number} berhasil dibuat.`, 'success')
-      window.location.assign(data.payment_url)
+      navigate(data.payment_page_url || `/payment/${data.order.id}`)
     }).catch((err) => {
       showToast(err.response?.data?.message || err.response?.data?.errors?.cart?.[0] || 'Checkout gagal diproses.', 'error')
     }).finally(() => setCheckingOut(false))
@@ -330,18 +431,56 @@ function CartPage() {
       ? directQuantity
       : 0
     : cartCount
-  const checkoutSubtotal = buySlug
-    ? directListing
-      ? Number(directListing.price) * directQuantity
-      : 0
-    : cartSubtotal
-  const checkoutPaymentAmount = checkoutItems.reduce((total, item) => {
-    const itemSubtotal = item.price * item.quantity
-    if (item.type !== 'service') return total + itemSubtotal
-
-    return total + itemSubtotal * Number(item.dpPercentage ?? 100) / 100
-  }, 0)
-  const remainingServiceAmount = checkoutSubtotal - checkoutPaymentAmount
+  const checkoutProductSubtotal = checkoutItems.reduce(
+    (total, item) => item.type === 'product'
+      ? total + Math.round(Number(item.price) * Number(item.quantity))
+      : total,
+    0
+  )
+  const directListingId = directListing?.id ?? null
+  const shippingRequestKey = selectedAddress && checkoutProductSubtotal > 0
+    ? JSON.stringify({
+      addressId: Number(selectedAddress),
+      listingId: buySlug ? directListingId : null,
+      quantity: buySlug ? directQuantity : null,
+      variantId: buySlug ? buyVariantId : null,
+      cart: buySlug ? null : cart,
+      productSubtotal: checkoutProductSubtotal,
+    })
+    : ''
+  const shippingQuote = shippingQuoteState?.key === shippingRequestKey
+    ? shippingQuoteState.data
+    : null
+  const shippingLoading = Boolean(
+    shippingRequestKey && shippingQuoteState?.key !== shippingRequestKey
+  )
+  const shippingError = shippingQuoteState?.key === shippingRequestKey
+    ? shippingQuoteState.error
+    : ''
+  const selectedShippingRates = selectedShippingRatesState?.key === shippingRequestKey
+    ? selectedShippingRatesState.rates
+    : {}
+  const checkoutServiceSubtotal = checkoutItems.reduce(
+    (total, item) => item.type === 'service'
+      ? total + Math.round(Number(item.price) * Number(item.quantity))
+      : total,
+    0
+  )
+  const checkoutSubtotal = checkoutProductSubtotal + checkoutServiceSubtotal
+  const checkoutServiceDpAmount = checkoutItems.reduce(
+    (total, item) => item.type === 'service'
+      ? total + Math.round(
+        Number(item.price) * Number(item.quantity) *
+        Number(item.dpPercentage ?? 100) / 100
+      )
+      : total,
+    0
+  )
+  const checkoutServiceFee = Math.round(checkoutProductSubtotal * 0.05)
+  const remainingServiceAmount = Math.max(
+    0,
+    checkoutServiceSubtotal - checkoutServiceDpAmount
+  )
   const directVariant = directListing?.variants?.find((variant) => String(variant.id) === buyVariantId)
   const directStock = directVariant?.stock ?? directListing?.product_detail?.stock ?? 100
   const selectedAddressRecord = addresses.find((address) => String(address.id) === selectedAddress)
@@ -355,6 +494,99 @@ function CartPage() {
       selectedAddressRecord.postal_code,
     ].filter(Boolean).join(', ')
     : ''
+
+  const shippingGroups = shippingQuote?.groups || []
+
+  const selectedShippingTotal = shippingGroups.reduce((total, group) => {
+    const option = group.options?.find(
+      (item) => Number(item.rate_id) === Number(selectedShippingRates[group.shop_id])
+    )
+    return total + Number(option?.shipping_fee || 0)
+  }, 0)
+
+  const allShippingGroupsSelected = checkoutProductSubtotal <= 0 || (
+    shippingGroups.length > 0 &&
+    shippingGroups.every((group) =>
+      group.available && group.options?.some(
+        (item) => Number(item.rate_id) === Number(selectedShippingRates[group.shop_id])
+      )
+    )
+  )
+
+  const eligibleVoucherClaims = myVouchers.filter((claim) =>
+    !claim.used_at &&
+    !claim.used_order_id &&
+    claim.voucher?.is_active &&
+    claim.voucher?.discount_type === 'shipping_percent'
+  )
+
+  const selectedVoucherClaim = eligibleVoucherClaims.find(
+    (claim) => String(claim.id) === String(selectedVoucherClaimId)
+  )
+
+  const voucherPercentage = Number(selectedVoucherClaim?.voucher?.discount_value || 0)
+  const voucherCap = Number(selectedVoucherClaim?.voucher?.max_discount_amount || 0)
+
+  const estimatedVoucherDiscount = selectedVoucherClaim && selectedShippingTotal > 0 &&
+    voucherPercentage > 0 && voucherCap > 0
+    ? Math.min(
+      Math.round(selectedShippingTotal * voucherPercentage / 100),
+      Math.round(voucherCap),
+      selectedShippingTotal
+    )
+    : 0
+
+  const checkoutPaymentAmount =
+    checkoutProductSubtotal +
+    checkoutServiceDpAmount +
+    checkoutServiceFee +
+    selectedShippingTotal -
+    estimatedVoucherDiscount
+
+  useEffect(() => {
+    if (!shippingRequestKey) return undefined
+
+    let active = true
+    const payload = {
+      address_id: Number(selectedAddress),
+    }
+
+    if (buySlug && directListingId) {
+      payload.listing_id = directListingId
+      payload.quantity = directQuantity
+      if (buyVariantId) payload.variant_id = Number(buyVariantId)
+    }
+
+    api.post('/shipping/quotes', payload)
+      .then(({ data }) => {
+        if (!active) return
+        setShippingQuoteState({ key: shippingRequestKey, data, error: '' })
+      })
+      .catch((error) => {
+        if (!active) return
+        const validationMessages = Object.values(
+          error.response?.data?.errors || {}
+        ).flat()
+        setShippingQuoteState({
+          key: shippingRequestKey,
+          data: null,
+          error: validationMessages[0] ||
+            error.response?.data?.message ||
+            'Tarif pengiriman belum dapat dimuat.',
+        })
+      })
+
+    return () => {
+      active = false
+    }
+  }, [
+    shippingRequestKey,
+    selectedAddress,
+    buySlug,
+    directListingId,
+    buyVariantId,
+    directQuantity,
+  ])
 
   return (
     <main className="cart-page">
@@ -693,10 +925,10 @@ function CartPage() {
               <div className="cart-feature-icon payment"><ShieldCheck size={20} /></div>
               <div className="cart-payment-copy">
                 <span className="cart-section-eyebrow">PEMBAYARAN AMAN</span>
-                <h2>Selesaikan pembayaran di Midtrans</h2>
-                <p>Setelah melanjutkan, kamu akan diarahkan ke halaman pembayaran Midtrans untuk memilih metode yang tersedia.</p>
+                <h2>Selesaikan pembayaran di SiTOKO</h2>
+                <p>Transfer melalui rekening resmi SiTOKO dan unggah bukti pembayaran. QRIS, e-wallet, kartu, dan metode otomatis lainnya segera hadir.</p>
               </div>
-              <div className="cart-payment-mark"><CreditCard size={18} /><span>SNAP</span></div>
+              <div className="cart-payment-mark"><CreditCard size={18} /><span>TRANSFER</span></div>
               </section>
             </div>
 
@@ -709,15 +941,162 @@ function CartPage() {
                 <div className="cart-summary-icon"><ShoppingBag size={18} /></div>
               </div>
 
+              <section className="cart-voucher-box">
+                <form className="cart-voucher-form" onSubmit={handleClaimVoucher}>
+                  <label htmlFor="cart-voucher-code">Punya kode voucher?</label>
+                  <div className="cart-voucher-input-row">
+                    <input
+                      id="cart-voucher-code"
+                      type="text"
+                      value={voucherCode}
+                      onChange={(event) => setVoucherCode(event.target.value.toUpperCase())}
+                      placeholder="Masukkan kode voucher"
+                      maxLength={40}
+                      autoComplete="off"
+                    />
+                    <button type="submit" disabled={claimingVoucher}>
+                      {claimingVoucher ? 'Mengklaim...' : 'Klaim Voucher'}
+                    </button>
+                  </div>
+                  <p>Voucher gratis ongkir 50% khusus pengguna baru. Satu klaim per akun.</p>
+                </form>
+
+                {myVouchers.length > 0 && (
+                  <div className="cart-voucher-list">
+                    <strong>Voucher saya</strong>
+                    {myVouchers.map((claim) => (
+                      <div className="cart-voucher-item" key={claim.id}>
+                        <div>
+                          <b>{claim.voucher?.code}</b>
+                          <span>{claim.voucher?.name}</span>
+                        </div>
+                        <small>
+                          {claim.used_at
+                            ? 'Sudah digunakan'
+                            : claim.used_order_id
+                              ? 'Terikat pada pesanan'
+                              : 'Siap digunakan'}
+                        </small>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {eligibleVoucherClaims.length > 0 && (
+                  <div className="cart-voucher-select">
+                    <label htmlFor="cart-selected-voucher">
+                      Gunakan voucher ongkir
+                    </label>
+                    <select
+                      id="cart-selected-voucher"
+                      value={selectedVoucherClaimId}
+                      onChange={(event) => setSelectedVoucherClaimId(event.target.value)}
+                    >
+                      <option value="">Tidak menggunakan voucher</option>
+                      {eligibleVoucherClaims.map((claim) => (
+                        <option key={claim.id} value={claim.id}>
+                          {claim.voucher.code} · Diskon {Number(claim.voucher.discount_value)}%
+                          {claim.voucher.max_discount_amount
+                            ? ` · Maks. ${formatPrice(claim.voucher.max_discount_amount)}`
+                            : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </section>
+
+              {checkoutProductSubtotal > 0 && (
+                <section className="cart-shipping-options">
+                  <div className="cart-shipping-options-heading">
+                    <Truck size={18} />
+                    <strong>Pilihan kurir per toko</strong>
+                  </div>
+
+                  {shippingLoading && (
+                    <p className="cart-shipping-status">
+                      Memuat tarif pengiriman...
+                    </p>
+                  )}
+
+                  {!shippingLoading && shippingError && (
+                    <p className="cart-shipping-status error">
+                      {shippingError}
+                    </p>
+                  )}
+
+                  {!shippingLoading && shippingQuote && shippingGroups.map((group) => (
+                    <div className="cart-shipping-group" key={group.shop_id}>
+                      <label htmlFor={`shipping-shop-${group.shop_id}`}>
+                        {group.shop_name}
+                      </label>
+
+                      {group.available ? (
+                        <select
+                          id={`shipping-shop-${group.shop_id}`}
+                          value={selectedShippingRates[group.shop_id] || ''}
+                          onChange={(event) => setSelectedShippingRatesState((current) => ({
+                            key: shippingRequestKey,
+                            rates: {
+                              ...(current?.key === shippingRequestKey ? current.rates : {}),
+                              [group.shop_id]: event.target.value,
+                            },
+                          }))}
+                        >
+                          <option value="">Pilih layanan pengiriman</option>
+                          {group.options.map((option) => (
+                            <option key={option.rate_id} value={option.rate_id}>
+                              {option.carrier} · {option.service} · {formatPrice(option.shipping_fee)}
+                              {option.estimated_min_days && option.estimated_max_days
+                                ? ` · ${option.estimated_min_days}-${option.estimated_max_days} hari`
+                                : ''}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <p className="cart-shipping-status error">
+                          {group.message || 'Tarif pengiriman belum tersedia.'}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+
+                  <p className="cart-shipping-disclaimer">
+                    Tarif referensi berdasarkan sumber terverifikasi, bukan harga real-time.
+                  </p>
+                </section>
+              )}
+
               <div className="cart-summary-row">
                 <span>Total barang</span>
                 <strong>{checkoutCount} barang</strong>
               </div>
 
               <div className="cart-summary-row">
-                <span>Total pesanan</span>
+                <span>Subtotal pesanan</span>
                 <strong>{formatPrice(checkoutSubtotal)}</strong>
               </div>
+
+              {checkoutProductSubtotal > 0 && (
+                <div className="cart-summary-row">
+                  <span>Subtotal produk</span>
+                  <strong>{formatPrice(checkoutProductSubtotal)}</strong>
+                </div>
+              )}
+
+              {checkoutServiceFee > 0 && (
+                <div className="cart-summary-row">
+                  <span>Biaya layanan</span>
+                  <strong>{formatPrice(checkoutServiceFee)}</strong>
+                </div>
+              )}
+
+              {checkoutServiceDpAmount > 0 && (
+                <div className="cart-summary-row">
+                  <span>DP layanan dibayar sekarang</span>
+                  <strong>{formatPrice(checkoutServiceDpAmount)}</strong>
+                </div>
+              )}
 
               {remainingServiceAmount > 0 && (
                 <div className="cart-summary-row">
@@ -726,9 +1105,35 @@ function CartPage() {
                 </div>
               )}
 
+              {checkoutProductSubtotal > 0 && (
+                <>
+                  <div className="cart-summary-row">
+                    <span>Ongkos kirim</span>
+                    <strong>
+                      {allShippingGroupsSelected
+                        ? formatPrice(selectedShippingTotal)
+                        : 'Pilih kurir tiap toko'}
+                    </strong>
+                  </div>
+
+                  {estimatedVoucherDiscount > 0 && (
+                    <div className="cart-summary-row">
+                      <span>Diskon ongkir</span>
+                      <strong>-{formatPrice(estimatedVoucherDiscount)}</strong>
+                    </div>
+                  )}
+                  <div className="cart-summary-row">
+                    <span>Pajak</span>
+                    <strong>Menunggu konfigurasi</strong>
+                  </div>
+                </>
+              )}
+
               <div className="cart-summary-note">
                 <PackageCheck size={18} />
-                Ongkos kirim dan biaya lainnya dihitung saat checkout.
+                Ongkir menggunakan tarif referensi terverifikasi. Penjual tetap memproses
+                pengiriman dan memperbarui nomor resi. Pajak belum termasuk karena
+                konfigurasi pajak belum tersedia.
               </div>
 
               <div className="cart-summary-total">
@@ -740,7 +1145,11 @@ function CartPage() {
                 type="button"
                 className="cart-checkout-button"
                 onClick={handleCheckout}
-                disabled={checkingOut}
+                disabled={
+                  checkingOut ||
+                  (checkoutProductSubtotal > 0 &&
+                    (shippingLoading || !allShippingGroupsSelected))
+                }
               >
                 {checkingOut ? 'Memproses...' : 'Lanjut ke pembayaran'} <ArrowRight size={17} />
               </button>

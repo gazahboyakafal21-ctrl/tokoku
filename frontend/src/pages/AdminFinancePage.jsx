@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
-  ArrowLeft, BarChart3, Banknote, CheckCircle2, Clock3, LoaderCircle,
-  RefreshCw, ShieldCheck, Store, TrendingUp, Wallet,
+  ArrowLeft, Banknote, CheckCircle2, Clock3, LoaderCircle,
+  RefreshCw, ShieldCheck, TrendingUp, Wallet,
 } from 'lucide-react'
 import api from '../lib/api'
 import './AdminFinancePage.css'
@@ -161,18 +161,11 @@ export default function AdminFinancePage() {
   return (
     <main className="admin-finance-page">
       <header className="admin-finance-top">
-        <Link to="/"><ArrowLeft size={17} /> Beranda</Link>
-        <strong><ShieldCheck size={20} /> SiToko.id Admin</strong>
+        <Link to="/"><ArrowLeft size={17} /> Kembali</Link>
+        <strong><ShieldCheck size={20} /> SiTOKO - Serba Ada Admin</strong>
       </header>
 
       <div className="admin-finance-content">
-        <nav className="admin-finance-nav" aria-label="Navigasi admin">
-          <Link className="active" to="/admin/insights"><BarChart3 size={16} /> Insight & Payout</Link>
-          <Link to="/admin/moderation"><ShieldCheck size={16} /> Moderasi</Link>
-          <Link to="/admin/payments"><Banknote size={16} /> Pengaturan pembayaran</Link>
-          <Link to="/admin/shops"><Store size={16} /> Persetujuan toko</Link>
-        </nav>
-
         <div className="admin-finance-heading">
           <div>
             <span>RINGKASAN BISNIS</span>

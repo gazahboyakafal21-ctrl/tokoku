@@ -7,12 +7,12 @@ export default function MarketplaceFooter() {
         <Link className="brand footer-brand" to="/">
           <img className="brand-mark" src="/favicon.svg" alt="" />
           <span className="brand-wordmark">
-            <span className="brand-title">SiToko<span>.id</span></span>
-            <span className="brand-tagline">Serba Ada</span>
+            <span className="brand-title">SiTOKO</span>
+            <span className="brand-tagline">- Serba Ada</span>
           </span>
         </Link>
         <p>Pilihan produk, layanan, dan usaha dari berbagai toko.</p>
-        <span className="copyright">© 2026 SiToko.id. Semua hak dilindungi.</span>
+        <span className="copyright">© 2026 SiTOKO - Serba Ada. Semua hak dilindungi.</span>
       </div>
     </footer>
   )

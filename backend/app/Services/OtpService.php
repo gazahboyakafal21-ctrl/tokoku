@@ -17,6 +17,7 @@ class OtpService
         'login',
         'phone_recovery_email',
         'password_recovery',
+        'password_change',
     ];
 
     public const CHANNELS = [

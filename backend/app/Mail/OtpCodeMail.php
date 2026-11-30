@@ -15,7 +15,7 @@ class OtpCodeMail extends Mailable
     public function __construct(
         public string $code,
         public string $purpose = 'registration',
-        public string $mailSubject = 'Kode OTP SiToko.id'
+        public string $mailSubject = 'Kode OTP SiTOKO - Serba Ada'
     ) {}
 
     public function envelope(): Envelope
@@ -42,6 +42,7 @@ class OtpCodeMail extends Mailable
             'registration' => 'verifikasi pendaftaran akun',
             'login' => 'verifikasi login',
             'password_recovery' => 'pemulihan password akun',
+            'password_change' => 'perubahan password akun',
             default => 'verifikasi keamanan akun',
         };
     }

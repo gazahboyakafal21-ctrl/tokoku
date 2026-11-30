@@ -192,6 +192,10 @@ export default function CatalogBrowser({ type, title, description }) {
                         <strong>{shop.name}</strong>
                         <small>{[shop.city, shop.province].filter(Boolean).join(', ') || 'Lokasi belum dicantumkan'}</small>
                         <small>{shop.active_listings_count} produk aktif</small>
+                        <small className={`shop-presence ${Number(shop.is_online) === 1 ? 'is-online' : ''}`}>
+                          <span aria-hidden="true" />
+                          {Number(shop.is_online) === 1 ? 'Pemilik sedang online' : 'Offline'}
+                        </small>
                       </span>
                       <ChevronRight size={18} />
                     </button>

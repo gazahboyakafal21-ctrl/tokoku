@@ -329,7 +329,7 @@ export default function AuthPage() {
 
   const titles = {
     login: 'Selamat datang kembali!',
-    register: 'Buat akun SiToko.id',
+    register: 'Buat akun SiTOKO - Serba Ada',
     register_email_otp: 'Verifikasi email',
     login_otp: 'Verifikasi login',
     legacy_email_otp: 'Verifikasi akun lama',
@@ -344,7 +344,7 @@ export default function AuthPage() {
     register_email_otp: 'Masukkan enam digit kode yang kami kirim ke email kamu.',
     login_otp: 'Masukkan kode OTP untuk menyelesaikan proses login.',
     legacy_email_otp: 'Akun lama perlu menyelesaikan verifikasi email terlebih dahulu.',
-    password_recovery_email_request: 'Masukkan email yang terdaftar di akun SiToko.id.',
+    password_recovery_email_request: 'Masukkan email yang terdaftar di akun SiTOKO - Serba Ada.',
     password_recovery_email_otp: 'Masukkan enam digit kode yang dikirim ke email akunmu.',
     password_recovery_new_password: 'Buat password baru minimal 8 karakter. Kamu perlu login kembali setelah password diperbarui.',
   }
@@ -361,7 +361,7 @@ export default function AuthPage() {
   }
 
   const submitLabels = {
-    login: 'Masuk ke SiToko.id',
+    login: 'Masuk ke SiTOKO - Serba Ada',
     register: 'Buat Akun',
     register_email_otp: 'Verifikasi Email',
     login_otp: 'Verifikasi dan Masuk',
@@ -376,8 +376,8 @@ export default function AuthPage() {
       <section className="auth-card">
         <Link to="/" className="auth-brand">
           <span className="brand-wordmark">
-            <span className="brand-title">SiToko<span>.id</span></span>
-            <span className="brand-tagline">Serba Ada</span>
+            <span className="brand-title">SiTOKO</span>
+            <span className="brand-tagline">- Serba Ada</span>
           </span>
         </Link>
 
@@ -600,7 +600,7 @@ export default function AuthPage() {
             <h2>Akun ditangguhkan</h2>
             <p>
               <strong>Alasan dari administrator:</strong>{' '}
-              {suspensionInfo.reason || 'Hubungi tim SiToko.id untuk informasi lebih lanjut.'}
+              {suspensionInfo.reason || 'Hubungi tim SiTOKO - Serba Ada untuk informasi lebih lanjut.'}
             </p>
             {appealSubmitted ? (
               <div className="auth-appeal-submitted" role="status">

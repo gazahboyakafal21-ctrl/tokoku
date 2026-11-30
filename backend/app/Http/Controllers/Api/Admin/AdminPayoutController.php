@@ -122,7 +122,7 @@ class AdminPayoutController extends Controller
                     'beneficiary_bank' => $destination['bank_code'],
                     'beneficiary_email' => $sellerEmail,
                     'amount' => (string) ((int) $withdrawal->amount),
-                    'notes' => 'SiToko.id '.$withdrawal->withdrawal_number,
+                    'notes' => 'SiTOKO - Serba Ada '.$withdrawal->withdrawal_number,
                 ]],
             ]);
         } catch (ConnectionException) {

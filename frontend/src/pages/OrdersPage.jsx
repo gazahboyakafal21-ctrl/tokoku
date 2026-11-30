@@ -182,7 +182,7 @@ export default function OrdersPage() {
           <div className="orders-summary">
             <span>Total pesanan</span>
             <strong>{pagination.total}</strong>
-            <small>transaksi di SiToko.id</small>
+            <small>transaksi di SiTOKO - Serba Ada</small>
           </div>
         </section>
 
@@ -255,7 +255,7 @@ export default function OrdersPage() {
                   {(order.seller_orders || []).map((sellerOrder) => (
                     <section className="order-seller-group" key={sellerOrder.id}>
                       <div className="order-seller-name">
-                        <span>{sellerOrder.shop?.name || sellerOrder.shop_name || 'Toko SiToko.id'}</span>
+                        <span>{sellerOrder.shop?.name || sellerOrder.shop_name || 'Toko SiTOKO - Serba Ada'}</span>
                         <small>{sellerOrder.seller_order_number}</small>
                       </div>
                       {(sellerOrder.items || []).map((item) => (

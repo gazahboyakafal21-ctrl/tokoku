@@ -264,7 +264,13 @@ function ListingDetailPage() {
                 <div className="listing-detail-info">
                   <span className="section-kicker">{listing.category?.name || 'SITOKO'}</span>
                   <h1>{listing.title}</h1>
-                  <p className="listing-detail-shop"><Store size={16} /> {shop.name}</p>
+                  <p className="listing-detail-shop">
+                    <Store size={16} /> {shop.name}
+                    <span className={`shop-presence ${shop.is_online ? 'is-online' : ''}`}>
+                      <span aria-hidden="true" />
+                      {shop.is_online ? 'Pemilik sedang online' : 'Offline'}
+                    </span>
+                  </p>
                   <div className="listing-detail-rating">
                     <RatingStars rating={response.shop_rating.average} />
                     <span>{response.shop_rating.average.toFixed(1)} ({response.shop_rating.count} ulasan toko)</span>
@@ -401,7 +407,7 @@ function ListingDetailPage() {
                     {reviews.map((review) => (
                       <article className="shop-review-card" key={review.id}>
                         <div className="shop-review-header">
-                          <strong>{review.reviewer?.name || 'Pembeli SiToko.id'}</strong>
+                          <strong>{review.reviewer?.name || 'Pembeli SiTOKO - Serba Ada'}</strong>
                           <RatingStars rating={review.rating} />
                         </div>
                         {review.comment && <p>{review.comment}</p>}

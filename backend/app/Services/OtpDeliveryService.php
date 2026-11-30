@@ -13,11 +13,12 @@ class OtpDeliveryService
     {
         if ($challenge->channel === 'email') {
             $subject = match ($challenge->purpose) {
-                'registration' => 'Verifikasi Pendaftaran SiToko.id',
-                'login' => 'Kode Verifikasi Login SiToko.id',
-                'phone_recovery_email' => 'Verifikasi Pemulihan Nomor HP SiToko.id',
-                'password_recovery' => 'Verifikasi Pemulihan Password SiToko.id',
-                default => 'Kode Verifikasi SiToko.id',
+                'registration' => 'Verifikasi Pendaftaran SiTOKO - Serba Ada',
+                'login' => 'Kode Verifikasi Login SiTOKO - Serba Ada',
+                'phone_recovery_email' => 'Verifikasi Pemulihan Nomor HP SiTOKO - Serba Ada',
+                'password_recovery' => 'Verifikasi Pemulihan Password SiTOKO - Serba Ada',
+                'password_change' => 'Verifikasi Perubahan Password SiTOKO - Serba Ada',
+                default => 'Kode Verifikasi SiTOKO - Serba Ada',
             };
 
             Mail::to($challenge->destination)->send(

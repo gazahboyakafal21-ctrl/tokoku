@@ -209,7 +209,7 @@ export default function MessagesPage() {
                   </header>
 
                   <div className="messages-safety-note">
-                    Jangan kirim PIN, OTP, kata sandi, atau data pembayaran. Lakukan pembayaran hanya melalui SiToko.id.
+                    Jangan kirim PIN, OTP, kata sandi, atau data pembayaran. Lakukan pembayaran hanya melalui SiTOKO - Serba Ada.
                   </div>
 
                   <div className="messages-history" aria-live="polite">

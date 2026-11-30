@@ -52,6 +52,16 @@ class Listing extends Model
         return $this->hasOne(ServiceDetail::class);
     }
 
+    public function vehicleDetail(): HasOne
+    {
+        return $this->hasOne(VehicleDetail::class);
+    }
+
+    public function propertyDetail(): HasOne
+    {
+        return $this->hasOne(PropertyDetail::class);
+    }
+
     public function images(): HasMany
     {
         return $this->hasMany(ListingImage::class)->orderBy('sort_order')->orderBy('id');

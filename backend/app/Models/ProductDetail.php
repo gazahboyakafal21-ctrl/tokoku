@@ -13,6 +13,9 @@ class ProductDetail extends Model
         'brand',
         'stock',
         'weight_grams',
+        'package_length_cm',
+        'package_width_cm',
+        'package_height_cm',
     ];
 
     protected function casts(): array
@@ -20,6 +23,9 @@ class ProductDetail extends Model
         return [
             'stock' => 'integer',
             'weight_grams' => 'integer',
+            'package_length_cm' => 'decimal:2',
+            'package_width_cm' => 'decimal:2',
+            'package_height_cm' => 'decimal:2',
         ];
     }
 

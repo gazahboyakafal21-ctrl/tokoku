@@ -43,6 +43,10 @@ class CatalogController extends Controller
                 'province',
                 'city',
             ])
+            ->selectRaw(
+                'CASE WHEN owner_last_seen_at >= ? THEN 1 ELSE 0 END as is_online',
+                [now()->subMinutes(5)]
+            )
             ->withCount([
                 'listings as active_listings_count' => fn ($listings) => $listings
                     ->where('status', 'active'),
@@ -126,7 +130,18 @@ class CatalogController extends Controller
             default => $query->latest(),
         };
 
-        return response()->json($query->paginate(20));
+        $pagination = $query->paginate(20);
+
+        if (($validated['sort'] ?? 'newest') === 'popular') {
+            $pagination->getCollection()->each(function ($listing) {
+                $listing->setAttribute(
+                    'sold_quantity',
+                    (int) $listing->getAttribute('sold_quantity')
+                );
+            });
+        }
+
+        return response()->json($pagination);
     }
 
     public function show(string $slug): JsonResponse
@@ -142,7 +157,7 @@ class CatalogController extends Controller
                     ->orWhereHas('productDetail', fn ($details) => $details->where('stock', '>', 0));
             })
             ->with([
-                'shop:id,name,slug,status,description,logo,public_contact,address_line,province,city,district,subdistrict,postal_code',
+                'shop:id,name,slug,status,description,logo,public_contact,address_line,province,city,district,subdistrict,postal_code,owner_last_seen_at',
                 'category:id,name,slug',
                 'images',
                 'productDetail',
@@ -150,6 +165,14 @@ class CatalogController extends Controller
                 'variants',
             ])
             ->firstOrFail();
+
+        if ($listing->shop) {
+            $lastSeen = $listing->shop->owner_last_seen_at;
+            $listing->shop->setAttribute(
+                'is_online',
+                $lastSeen?->greaterThanOrEqualTo(now()->subMinutes(5)) ?? false
+            );
+        }
 
         $shopReviews = Review::query()
             ->where('shop_id', $listing->shop_id)

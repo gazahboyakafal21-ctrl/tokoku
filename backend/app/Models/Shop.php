@@ -9,6 +9,8 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Shop extends Model
 {
+    protected $hidden = ['owner_last_seen_at'];
+
     protected $fillable = [
         'user_id',
         'name',
@@ -33,6 +35,7 @@ class Shop extends Model
     {
         return [
             'suspended_at' => 'datetime',
+            'owner_last_seen_at' => 'datetime',
             'suspended_due_to_user' => 'boolean',
         ];
     }

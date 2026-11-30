@@ -246,7 +246,7 @@ function SellerStartPage() {
         <span className="seller-brand">
           <Store size={19} />
           <span className="seller-brand-copy">
-            <strong>SiToko.id</strong>
+            <strong>SiTOKO - Serba Ada</strong>
             <small>Serba Ada</small>
           </span>
         </span>
@@ -257,7 +257,7 @@ function SellerStartPage() {
           <span className="seller-start-kicker">RUANG USAHA BARU</span>
           <h1>Semua yang kamu tawarkan, punya tempat.</h1>
           <p>
-            Dari produk pilihan sampai keahlian yang kamu bangun, SiToko.id membantu
+            Dari produk pilihan sampai keahlian yang kamu bangun, SiTOKO - Serba Ada membantu
             usahamu ditemukan lebih banyak orang.
           </p>
           <div className="seller-start-benefits">
@@ -549,7 +549,7 @@ function SellerStartPage() {
           </form>
 
           <p className="seller-note">
-            Toko baru akan ditinjau tim SiToko.id sebelum mulai berjualan.
+            Toko baru akan ditinjau tim SiTOKO - Serba Ada sebelum mulai berjualan.
           </p>
         </section>
       </div>

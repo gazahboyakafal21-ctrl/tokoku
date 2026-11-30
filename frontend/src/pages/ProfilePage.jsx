@@ -6,6 +6,8 @@ import {
   ShoppingBag, PackageCheck, Sparkles, Trash2, ArrowRight,
 } from 'lucide-react'
 import api from '../lib/api'
+import ProfileAddressManager from '../components/ProfileAddressManager'
+import ProfileSecurityPanel from '../components/ProfileSecurityPanel'
 import { getOrderStatus, orderStatusLabels } from '../lib/orderStatus'
 import './ProfilePage.css'
 
@@ -225,7 +227,7 @@ export default function ProfilePage() {
                 <h1>Hai, {form.name.split(' ')[0] || 'Teman'}!</h1>
                 <p>Kelola profil dan pantau aktivitas belanjamu dari sini.</p>
                 <div className="profile-hero-badges">
-                  <span><Sparkles size={14} /> Anggota SiToko.id</span>
+                  <span><Sparkles size={14} /> Anggota SiTOKO - Serba Ada</span>
                   <span><PackageCheck size={14} /> {completedOrders} pesanan selesai</span>
                 </div>
               </div>
@@ -385,6 +387,8 @@ export default function ProfilePage() {
             </div>
           </div>
           </aside>
+          <ProfileAddressManager />
+          <ProfileSecurityPanel />
           </div>
         </section>
       </div>
