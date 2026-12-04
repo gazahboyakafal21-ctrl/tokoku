@@ -35,4 +35,12 @@ class FrontendRoutingTest extends TestCase
             ->assertHeader('content-type', 'application/javascript')
             ->assertHeader('cache-control', 'immutable, max-age=31536000, public');
     }
+
+    public function test_stale_root_asset_urls_serve_current_bundle_instead_of_html_fallback(): void
+    {
+        $this->get('/assets/index-stale-hash.js')
+            ->assertOk()
+            ->assertHeader('content-type', 'application/javascript')
+            ->assertHeader('cache-control', 'must-revalidate, no-cache, no-store, public');
+    }
 }
