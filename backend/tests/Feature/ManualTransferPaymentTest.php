@@ -514,7 +514,10 @@ class ManualTransferPaymentTest extends TestCase
             'display_name' => 'Midtrans',
             'environment' => 'sandbox',
             'is_active' => true,
-            'credentials' => ['server_key' => 'sandbox-service-key'],
+            'credentials' => [
+                'server_key' => 'sandbox-service-key',
+                'client_key' => 'sandbox-service-client-key',
+            ],
             'payment_methods' => ['snap'],
         ]);
         Http::fake([
@@ -554,7 +557,9 @@ class ManualTransferPaymentTest extends TestCase
         $finalResponse = $this->actingAs($buyer, 'sanctum')
             ->postJson("/api/service-orders/{$serviceOrder->id}/final-payment")
             ->assertOk()
-            ->assertJsonPath('payment_url', 'https://app.sandbox.midtrans.com/snap/v2/vtweb/final-service-token');
+            ->assertJsonPath('payment_token', 'final-service-token')
+            ->assertJsonPath('payment_client_key', 'sandbox-service-client-key')
+            ->assertJsonMissingPath('payment_url');
         $finalPaymentNumber = $finalResponse->json('payment.payment_number');
         $finalPayload = [
             'order_id' => $finalPaymentNumber,

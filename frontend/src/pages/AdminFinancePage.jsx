@@ -45,6 +45,9 @@ export default function AdminFinancePage() {
   const [otpValues, setOtpValues] = useState({})
   const [reasons, setReasons] = useState({})
   const [amounts, setAmounts] = useState({})
+  const [payoutMethods, setPayoutMethods] = useState({})
+  const [transferReferences, setTransferReferences] = useState({})
+  const [payoutNotes, setPayoutNotes] = useState({})
   const [filters, setFilters] = useState(initialDateRange)
 
   const loadData = useCallback(async () => {
@@ -122,6 +125,7 @@ export default function AdminFinancePage() {
     runAction(`create-${shop.id}`, () => api.post('/admin/payouts', {
       shop_id: shop.id,
       amount,
+      payout_method: payoutMethods[shop.id] || 'midtrans_iris',
     }), 'Payout berhasil dibuat.')
   }
 
@@ -148,6 +152,24 @@ export default function AdminFinancePage() {
       `/admin/payouts/${withdrawal.id}/reject`,
       { reason },
     ), 'Payout ditolak dan saldo dikembalikan.')
+  }
+
+  const confirmManualPayout = (withdrawal) => {
+    const reference = transferReferences[withdrawal.id]?.trim()
+    if (!reference) {
+      setError('Masukkan referensi transfer manual sebelum mengonfirmasi payout.')
+      return
+    }
+    if (!window.confirm(`Konfirmasi transfer ${money(withdrawal.amount)} untuk ${withdrawal.shop?.name}?`)) return
+
+    runAction(`manual-${withdrawal.id}`, () => api.post(
+      `/admin/payouts/${withdrawal.id}/approve`,
+      {
+        payout_method: 'manual_transfer',
+        transfer_reference: reference,
+        note: payoutNotes[withdrawal.id]?.trim() || null,
+      },
+    ), 'Transfer manual dikonfirmasi dan saldo seller telah dicairkan.')
   }
 
   const formatPeriod = (period) => {
@@ -286,7 +308,7 @@ export default function AdminFinancePage() {
           <div className="finance-section-heading">
             <div>
               <h2>Saldo siap dicairkan</h2>
-              <p>Buat payout untuk rekening seller yang sudah terdaftar.</p>
+              <p>Buat payout ke rekening seller. Transfer manual perlu dikonfirmasi setelah dana dikirim.</p>
             </div>
             {!payoutConfigured && <span className="finance-config-warning">Kredensial Midtrans Iris belum lengkap</span>}
           </div>
@@ -311,8 +333,24 @@ export default function AdminFinancePage() {
                           placeholder="Rp"
                         />
                       </label>
+                      <label>
+                        <span className="sr-only">Metode payout untuk {shop.name}</span>
+                        <select
+                          value={payoutMethods[shop.id] || 'midtrans_iris'}
+                          onChange={(event) => setPayoutMethods((current) => ({
+                            ...current,
+                            [shop.id]: event.target.value,
+                          }))}
+                        >
+                          <option value="midtrans_iris">Midtrans Iris</option>
+                          <option value="manual_transfer">Transfer manual</option>
+                        </select>
+                      </label>
                     </td>
-                    <td><button type="button" className="finance-action primary" disabled={!payoutConfigured || busy === `create-${shop.id}` || !shop.payout_account} onClick={() => createPayout(shop)}>
+                    <td><button type="button" className="finance-action primary" disabled={
+                      ((payoutMethods[shop.id] || 'midtrans_iris') === 'midtrans_iris' && !payoutConfigured)
+                      || busy === `create-${shop.id}` || !shop.payout_account
+                    } onClick={() => createPayout(shop)}>
                       {busy === `create-${shop.id}` ? <LoaderCircle className="spin" size={15} /> : <Banknote size={15} />} Buat payout
                     </button></td>
                   </tr>
@@ -326,7 +364,7 @@ export default function AdminFinancePage() {
           <div className="finance-section-heading">
             <div>
               <h2>Riwayat dan persetujuan payout</h2>
-              <p>Payout baru memerlukan persetujuan OTP Midtrans sebelum transfer diproses.</p>
+              <p>Konfirmasikan payout manual setelah transfer; payout Midtrans memerlukan persetujuan OTP.</p>
             </div>
           </div>
           {withdrawals.length ? (
@@ -343,11 +381,13 @@ export default function AdminFinancePage() {
                     <td>
                       {withdrawal.status === 'pending' && (
                         <div className="finance-row-actions">
-                          <button type="button" className="finance-action primary" disabled={!payoutConfigured || busy === `approve-${withdrawal.id}`} onClick={() => runAction(
-                            `approve-${withdrawal.id}`,
-                            () => api.post(`/admin/payouts/${withdrawal.id}/approve`),
-                            'Permintaan disetujui dan dikirim ke Midtrans.',
-                          )}>Setujui & transfer</button>
+                          {withdrawal.payout_provider !== 'manual_transfer' && (
+                            <button type="button" className="finance-action primary" disabled={!payoutConfigured || busy === `approve-${withdrawal.id}`} onClick={() => runAction(
+                              `approve-${withdrawal.id}`,
+                              () => api.post(`/admin/payouts/${withdrawal.id}/approve`),
+                              'Permintaan disetujui dan dikirim ke Midtrans.',
+                            )}>Kirim via Midtrans</button>
+                          )}
                           <input
                             type="text" maxLength={500} placeholder="Alasan penolakan"
                             aria-label={`Alasan penolakan ${withdrawal.withdrawal_number}`}
@@ -355,6 +395,32 @@ export default function AdminFinancePage() {
                             onChange={(event) => setReasons((current) => ({ ...current, [withdrawal.id]: event.target.value }))}
                           />
                           <button type="button" className="finance-action danger" disabled={busy === `reject-${withdrawal.id}`} onClick={() => rejectPayout(withdrawal)}>Tolak</button>
+                          <input
+                            type="text" maxLength={150} placeholder="Referensi transfer manual"
+                            aria-label={`Referensi transfer manual ${withdrawal.withdrawal_number}`}
+                            value={transferReferences[withdrawal.id] || ''}
+                            onChange={(event) => setTransferReferences((current) => ({
+                              ...current,
+                              [withdrawal.id]: event.target.value,
+                            }))}
+                          />
+                          <input
+                            type="text" maxLength={500} placeholder="Catatan transfer (opsional)"
+                            aria-label={`Catatan transfer ${withdrawal.withdrawal_number}`}
+                            value={payoutNotes[withdrawal.id] || ''}
+                            onChange={(event) => setPayoutNotes((current) => ({
+                              ...current,
+                              [withdrawal.id]: event.target.value,
+                            }))}
+                          />
+                          <button
+                            type="button"
+                            className="finance-action primary"
+                            disabled={!transferReferences[withdrawal.id]?.trim() || busy === `manual-${withdrawal.id}`}
+                            onClick={() => confirmManualPayout(withdrawal)}
+                          >
+                            Konfirmasi transfer manual
+                          </button>
                         </div>
                       )}
                       {withdrawal.status === 'awaiting_approval' && (

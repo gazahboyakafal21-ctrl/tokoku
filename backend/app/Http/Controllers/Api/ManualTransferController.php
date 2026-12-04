@@ -5,11 +5,12 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Order;
 use App\Models\Payment;
+use App\Models\PaymentGatewayConfig;
 use App\Models\PaymentTransferProof;
 use App\Models\PlatformSetting;
 use App\Services\CheckoutVoucherResolver;
-use App\Services\ServiceOrderPaymentSettlement;
 use App\Services\SellerWalletService;
+use App\Services\ServiceOrderPaymentSettlement;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -32,9 +33,23 @@ class ManualTransferController extends Controller
     public function instructions(): JsonResponse
     {
         $account = $this->accountData();
-        $configured = !empty($account['bank_name'])
-            && !empty($account['account_number'])
-            && !empty($account['account_holder']);
+        $configured = ! empty($account['bank_name'])
+            && ! empty($account['account_number'])
+            && ! empty($account['account_holder']);
+        $methods = ['cod'];
+        if ($configured) {
+            $methods[] = 'manual_transfer';
+        }
+
+        $midtrans = PaymentGatewayConfig::query()
+            ->where('provider', 'midtrans')
+            ->where('is_active', true)
+            ->first();
+        $midtransCredentials = $midtrans?->credentials ?? [];
+        $midtransClientKey = $midtransCredentials['client_key'] ?? null;
+        if (is_string($midtransClientKey) && trim($midtransClientKey) !== '') {
+            $methods[] = 'midtrans';
+        }
 
         return response()->json([
             'configured' => $configured,
@@ -43,6 +58,7 @@ class ManualTransferController extends Controller
                 'account_number' => $account['account_number'],
                 'account_holder' => $account['account_holder'],
             ] : null,
+            'available_payment_methods' => $methods,
             'payment_method' => 'manual_transfer',
         ]);
     }
@@ -65,11 +81,11 @@ class ManualTransferController extends Controller
             ->first();
 
         if (
-            !$payment
+            ! $payment
             || $payment->provider !== 'manual_transfer'
             || $payment->status !== 'pending'
             || $order->status === 'cancelled'
-            || (!$payment->service_milestone_id && $order->payment_status !== 'pending')
+            || (! $payment->service_milestone_id && $order->payment_status !== 'pending')
             || ($payment->expired_at && $payment->expired_at->isPast())
         ) {
             return response()->json([
@@ -88,7 +104,7 @@ class ManualTransferController extends Controller
                 if (
                     $lockedOrder->status === 'cancelled'
                     || $lockedPayment->status !== 'pending'
-                    || (!$lockedPayment->service_milestone_id && $lockedOrder->payment_status !== 'pending')
+                    || (! $lockedPayment->service_milestone_id && $lockedOrder->payment_status !== 'pending')
                     || ($lockedPayment->expired_at && $lockedPayment->expired_at->isPast())
                 ) {
                     abort(409, 'Status pembayaran sudah berubah. Bukti tidak dapat diunggah.');
@@ -132,9 +148,9 @@ class ManualTransferController extends Controller
         $account = $this->accountData();
 
         return response()->json([
-            'configured' => !empty($account['bank_name'])
-                && !empty($account['account_number'])
-                && !empty($account['account_holder']),
+            'configured' => ! empty($account['bank_name'])
+                && ! empty($account['account_number'])
+                && ! empty($account['account_holder']),
             'account' => $account,
         ]);
     }
@@ -204,8 +220,7 @@ class ManualTransferController extends Controller
         ServiceOrderPaymentSettlement $paymentSettlement,
         SellerWalletService $wallets,
         int $proofId
-    ): JsonResponse
-    {
+    ): JsonResponse {
         DB::transaction(function () use ($request, $proofId, $voucherResolver, $paymentSettlement, $wallets) {
             $proof = PaymentTransferProof::query()
                 ->lockForUpdate()

@@ -281,6 +281,99 @@
   white-space: nowrap;
 }
 
+.order-shipment-info,
+.order-review-submitted,
+.order-review-form {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 12px;
+  padding: 12px;
+  border: 1px solid #e8edf5;
+  border-radius: 10px;
+  background: #f9fbfe;
+}
+
+.order-shipment-info > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #526078;
+  font-size: 11px;
+}
+
+.order-shipment-info strong,
+.order-review-submitted strong,
+.order-review-form > strong {
+  color: #293951;
+  font-size: 12px;
+}
+
+.order-shipment-info a {
+  justify-self: start;
+  color: #2563eb;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.order-review-submitted p {
+  margin: 0;
+  color: #68758a;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+.order-review-stars {
+  display: flex;
+  gap: 3px;
+}
+
+.order-review-stars button {
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  color: #c4ccd8;
+  cursor: pointer;
+}
+
+.order-review-stars button.is-selected {
+  color: #e7a721;
+}
+
+.order-review-form label {
+  display: grid;
+  gap: 6px;
+  color: #526078;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.order-review-form textarea {
+  width: 100%;
+  padding: 9px;
+  border: 1px solid #dfe5ed;
+  border-radius: 8px;
+  font: inherit;
+  resize: vertical;
+}
+
+.order-review-form > button {
+  justify-self: start;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: #285bd3;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.order-review-form > button:disabled {
+  opacity: .6;
+  cursor: wait;
+}
+
 .order-item {
   display: flex;
   align-items: center;

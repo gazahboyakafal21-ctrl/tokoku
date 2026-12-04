@@ -14,11 +14,35 @@ class ShopReviewController extends Controller
 {
     public function eligibility(Request $request, int $shopId): JsonResponse
     {
+        $validated = $request->validate([
+            'seller_order_id' => ['sometimes', 'integer', 'min:1'],
+        ]);
         $shop = Shop::query()
             ->where('status', 'active')
             ->whereNull('suspended_at')
             ->findOrFail($shopId);
         $userId = $request->user()->id;
+
+        if (isset($validated['seller_order_id'])) {
+            $sellerOrder = SellerOrder::query()
+                ->whereKey($validated['seller_order_id'])
+                ->where('shop_id', $shop->id)
+                ->whereHas('order', fn ($order) => $order->where('user_id', $userId))
+                ->firstOrFail();
+            $alreadyReviewed = Review::query()
+                ->where('seller_order_id', $sellerOrder->id)
+                ->where('reviewer_user_id', $userId)
+                ->exists();
+
+            return response()->json([
+                'can_review' => $shop->user_id !== $userId
+                    && $sellerOrder->status === 'completed'
+                    && ! $alreadyReviewed,
+                'already_reviewed' => $alreadyReviewed,
+                'seller_order_id' => $sellerOrder->id,
+            ]);
+        }
+
         $alreadyReviewed = Review::query()
             ->where('shop_id', $shop->id)
             ->where('reviewer_user_id', $userId)
@@ -79,9 +103,8 @@ class ShopReviewController extends Controller
             }
 
             $alreadyReviewed = Review::query()
-                ->where('shop_id', $shop->id)
+                ->where('seller_order_id', $sellerOrder->id)
                 ->where('reviewer_user_id', $request->user()->id)
-                ->whereNull('listing_id')
                 ->exists();
 
             if ($alreadyReviewed) {

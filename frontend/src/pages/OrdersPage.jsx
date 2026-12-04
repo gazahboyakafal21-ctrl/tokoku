@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import {
   ArrowDownToLine, ArrowLeft, ArrowRight, Ban, Box, CheckCircle2, Clock3, CreditCard,
   Eye, LoaderCircle, PackageCheck, PackageOpen, RefreshCw, ShoppingBag, Truck, XCircle,
+  Star,
 } from 'lucide-react'
 import api from '../lib/api'
 import ServiceDeliverablePreview from '../components/ServiceDeliverablePreview.jsx'
@@ -60,6 +61,18 @@ function getPaymentActions(order) {
   return { canCancel, expired }
 }
 
+function getTrackingWebsite(sellerOrder) {
+  const value = sellerOrder.shipping_details?.carrier_website
+  if (typeof value !== 'string' || !value) return null
+
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' ? url.toString() : null
+  } catch {
+    return null
+  }
+}
+
 export default function OrdersPage() {
   const [orders, setOrders] = useState([])
   const [activeTab, setActiveTab] = useState('all')
@@ -70,6 +83,9 @@ export default function OrdersPage() {
   const [cancellingOrderId, setCancellingOrderId] = useState(null)
   const [downloadingDeliverableId, setDownloadingDeliverableId] = useState(null)
   const [previewDeliverable, setPreviewDeliverable] = useState(null)
+  const [ratings, setRatings] = useState({})
+  const [comments, setComments] = useState({})
+  const [submittingReviewId, setSubmittingReviewId] = useState(null)
   const [page, setPage] = useState(1)
   const [pagination, setPagination] = useState({ current_page: 1, last_page: 1, per_page: 20, total: 0 })
 
@@ -183,6 +199,28 @@ export default function OrdersPage() {
     }
   }
 
+  const submitReview = async (sellerOrder) => {
+    setSubmittingReviewId(sellerOrder.id)
+    setActionError('')
+    setActionMessage('')
+    try {
+      const { data } = await api.post(
+        `/catalog/shops/${sellerOrder.shop_id}/reviews`,
+        {
+          seller_order_id: sellerOrder.id,
+          rating: Number(ratings[sellerOrder.id] || 5),
+          comment: comments[sellerOrder.id]?.trim() || null,
+        },
+      )
+      setActionMessage(data.message || 'Rating dan komentar berhasil dikirim.')
+      loadOrders()
+    } catch (requestError) {
+      setActionError(requestError.response?.data?.message || 'Rating pesanan gagal dikirim.')
+    } finally {
+      setSubmittingReviewId(null)
+    }
+  }
+
   return (
     <main className="orders-page">
       <div className="orders-container">
@@ -278,6 +316,17 @@ export default function OrdersPage() {
                         <span>{sellerOrder.shop?.name || sellerOrder.shop_name || 'Toko SiTOKO - Serba Ada'}</span>
                         <small>{sellerOrder.seller_order_number}</small>
                       </div>
+                      {(sellerOrder.shipments || []).map((shipment) => (
+                        <div className="order-shipment-info" key={shipment.id}>
+                          <span><Truck size={15} /> {shipment.carrier || 'Kurir'}{shipment.shipping_service ? ` · ${shipment.shipping_service}` : ''}</span>
+                          <strong>Nomor resi: {shipment.tracking_number || 'Belum tersedia'}</strong>
+                          {getTrackingWebsite(sellerOrder) && shipment.tracking_number && (
+                            <a href={getTrackingWebsite(sellerOrder)} target="_blank" rel="noreferrer">
+                              Lacak manual di website kurir
+                            </a>
+                          )}
+                        </div>
+                      ))}
                       {(sellerOrder.items || []).map((item) => (
                         <div key={item.id}>
                           <div className="order-item">
@@ -347,6 +396,54 @@ export default function OrdersPage() {
                           )}
                         </div>
                       ))}
+                      {sellerOrder.reviews?.length ? (
+                        <div className="order-review-submitted">
+                          <strong>
+                            Ulasan Anda · {'★'.repeat(sellerOrder.reviews[0].rating)}
+                            {'☆'.repeat(5 - sellerOrder.reviews[0].rating)}
+                          </strong>
+                          {sellerOrder.reviews[0].comment && <p>{sellerOrder.reviews[0].comment}</p>}
+                        </div>
+                      ) : sellerOrder.status === 'completed' ? (
+                        <form
+                          className="order-review-form"
+                          onSubmit={(event) => {
+                            event.preventDefault()
+                            submitReview(sellerOrder)
+                          }}
+                        >
+                          <strong>Beri rating pesanan ini</strong>
+                          <div className="order-review-stars" role="group" aria-label="Pilih rating">
+                            {[1, 2, 3, 4, 5].map((rating) => (
+                              <button
+                                type="button"
+                                key={rating}
+                                aria-label={`${rating} bintang`}
+                                aria-pressed={Number(ratings[sellerOrder.id] || 5) === rating}
+                                className={Number(ratings[sellerOrder.id] || 5) >= rating ? 'is-selected' : ''}
+                                onClick={() => setRatings((current) => ({ ...current, [sellerOrder.id]: rating }))}
+                              >
+                                <Star size={20} fill="currentColor" />
+                              </button>
+                            ))}
+                          </div>
+                          <label>
+                            Komentar (opsional)
+                            <textarea
+                              value={comments[sellerOrder.id] || ''}
+                              maxLength={2000}
+                              rows={3}
+                              onChange={(event) => setComments((current) => ({
+                                ...current,
+                                [sellerOrder.id]: event.target.value,
+                              }))}
+                            />
+                          </label>
+                          <button type="submit" disabled={submittingReviewId === sellerOrder.id}>
+                            {submittingReviewId === sellerOrder.id ? 'Mengirim...' : 'Kirim rating'}
+                          </button>
+                        </form>
+                      ) : null}
                     </section>
                   ))}
 

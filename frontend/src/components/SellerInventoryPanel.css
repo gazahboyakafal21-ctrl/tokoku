@@ -501,6 +501,60 @@
   padding: 0 10px;
 }
 
+.seller-shipment-form {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 9px;
+  padding: 12px;
+  border: 1px solid #e5eaf2;
+  border-radius: 10px;
+  background: #f9fbfe;
+}
+
+.seller-shipment-form label {
+  display: grid;
+  gap: 5px;
+  color: #58667e;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.seller-shipment-form input {
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 1px solid #dfe5ed;
+  border-radius: 8px;
+  font: inherit;
+}
+
+.seller-print-receipt {
+  display: none;
+}
+
+@media print {
+  body.seller-printing * {
+    visibility: hidden !important;
+  }
+
+  body.seller-printing .seller-print-receipt.is-target,
+  body.seller-printing .seller-print-receipt.is-target * {
+    visibility: visible !important;
+  }
+
+  body.seller-printing .seller-print-receipt.is-target {
+    position: fixed;
+    top: 0;
+    left: 0;
+    display: block;
+    width: 100%;
+    padding: 24px;
+    color: #111;
+    background: #fff;
+    font: 14px/1.5 Arial, sans-serif;
+  }
+}
+
 @media (max-width: 600px) {
   .seller-inventory-toolbar,
   .seller-listings article,

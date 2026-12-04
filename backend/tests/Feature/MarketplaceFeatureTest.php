@@ -39,6 +39,7 @@ class MarketplaceFeatureTest extends TestCase
             'is_active' => true,
             'credentials' => [
                 'server_key' => 'sandbox-server-key',
+                'client_key' => 'sandbox-client-key',
                 'iris_creator_key' => 'sandbox-iris-creator',
                 'iris_approver_key' => 'sandbox-iris-approver',
             ],
@@ -294,6 +295,84 @@ class MarketplaceFeatureTest extends TestCase
         Http::assertSent(fn ($request) => $request->url() === 'https://app.sandbox.midtrans.com/snap/v1/transactions'
             && $request['transaction_details']['gross_amount'] === 225000);
         $this->assertSame(0, $buyer->cart->items()->count());
+    }
+
+    public function test_cod_checkout_requires_manual_tracking_and_settles_after_seller_completion(): void
+    {
+        [$seller, $shop, $category] = $this->activeSeller();
+        $listing = $shop->listings()->create([
+            'category_id' => $category->id,
+            'type' => 'product',
+            'title' => 'Barang COD',
+            'slug' => 'barang-cod',
+            'description' => 'Produk untuk menguji COD.',
+            'price' => 75000,
+            'status' => 'active',
+        ]);
+        $listing->productDetail()->create([
+            'condition' => 'new',
+            'stock' => 3,
+            'weight_grams' => 500,
+        ]);
+        $buyer = User::factory()->create(['role' => 'member', 'status' => 'active']);
+        $address = $buyer->addresses()->create([
+            'label' => 'Rumah',
+            'recipient_name' => 'Pembeli COD',
+            'phone' => '+628111111111',
+            'province' => 'JAWA BARAT',
+            'city' => 'KOTA SERANG',
+            'district' => 'SERANG',
+            'subdistrict' => 'CIPARE',
+            'postal_code' => '42111',
+            'address_line' => 'Jl. COD No. 1',
+            'is_default' => true,
+        ]);
+        $rateId = $this->shippingRateFor($shop);
+
+        $checkout = $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/orders/checkout', [
+                'address_id' => $address->id,
+                'listing_id' => $listing->id,
+                'quantity' => 1,
+                'shipping_rate_ids' => [$shop->id => $rateId],
+                'payment_method' => 'cod',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('payment_method', 'cod');
+        $order = Order::query()->findOrFail($checkout->json('order.id'));
+        $sellerOrder = $order->sellerOrders()->firstOrFail();
+        $this->assertSame('pending', $order->payment_status);
+        $this->assertSame('cod', $order->payments()->firstOrFail()->provider);
+
+        $this->actingAs($seller, 'sanctum')
+            ->putJson('/api/seller/orders/'.$sellerOrder->id.'/status', ['status' => 'processing'])
+            ->assertOk();
+        $this->actingAs($seller, 'sanctum')
+            ->putJson('/api/seller/orders/'.$sellerOrder->id.'/status', ['status' => 'shipped'])
+            ->assertUnprocessable();
+        $this->actingAs($seller, 'sanctum')
+            ->putJson('/api/seller/orders/'.$sellerOrder->id.'/status', [
+                'status' => 'shipped',
+                'carrier' => 'Kurir Test',
+                'tracking_number' => 'COD-RESI-123',
+            ])
+            ->assertOk()
+            ->assertJsonPath('order.shipments.0.tracking_number', 'COD-RESI-123');
+
+        $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/orders/'.$order->id.'/cancel')
+            ->assertStatus(409);
+
+        $this->actingAs($seller, 'sanctum')
+            ->putJson('/api/seller/orders/'.$sellerOrder->id.'/status', ['status' => 'completed'])
+            ->assertOk();
+
+        $this->assertSame('paid', $order->fresh()->payment_status);
+        $this->assertSame('paid', $order->payments()->firstOrFail()->status);
+        $this->assertDatabaseHas('seller_ledger_entries', [
+            'seller_order_id' => $sellerOrder->id,
+            'entry_type' => 'seller_order_settlement',
+        ]);
     }
 
     public function test_checkout_recalculates_shipping_and_voucher_from_database(): void
@@ -741,6 +820,32 @@ class MarketplaceFeatureTest extends TestCase
             ->assertConflict();
     }
 
+    public function test_customer_can_review_each_completed_seller_order(): void
+    {
+        [, $shop] = $this->activeSeller();
+        $buyer = User::factory()->create(['role' => 'member', 'status' => 'active']);
+        $firstSellerOrderId = $this->sellerOrderFor($buyer, $shop);
+        $secondSellerOrderId = $this->sellerOrderFor($buyer, $shop);
+        $reviewUrl = '/api/catalog/shops/'.$shop->id.'/reviews';
+
+        foreach ([$firstSellerOrderId, $secondSellerOrderId] as $sellerOrderId) {
+            $this->actingAs($buyer, 'sanctum')
+                ->getJson('/api/catalog/shops/'.$shop->id.'/review-eligibility?seller_order_id='.$sellerOrderId)
+                ->assertOk()
+                ->assertJsonPath('can_review', true);
+
+            $this->actingAs($buyer, 'sanctum')
+                ->postJson($reviewUrl, [
+                    'seller_order_id' => $sellerOrderId,
+                    'rating' => 4,
+                    'comment' => 'Pesanan sesuai deskripsi.',
+                ])
+                ->assertCreated();
+        }
+
+        $this->assertDatabaseCount('reviews', 2);
+    }
+
     public function test_seller_can_set_and_clear_public_shop_contact(): void
     {
         [$seller, $shop, $category] = $this->activeSeller();
@@ -990,7 +1095,12 @@ class MarketplaceFeatureTest extends TestCase
         $this->assertSame(0, $sizeMWhite->fresh()->stock);
         $this->assertSame(8, $listing->fresh()->productDetail->stock);
         $this->assertSame(0, $buyer->cart->items()->count());
-        $this->assertSame('https://app.sandbox.midtrans.com/snap/v2/vtweb/sandbox-token', $checkout->json('payment_url'));
+        $storedProviderResponse = json_decode(
+            DB::table('payments')->where('order_id', $checkout->json('order.id'))->value('provider_response'),
+            true
+        );
+        $this->assertSame('sandbox-token', $storedProviderResponse['snap_token']);
+        $this->assertArrayNotHasKey('payment_url', $checkout->json());
 
         $this->actingAs($buyer, 'sanctum')
             ->postJson('/api/orders/checkout', [
@@ -1211,7 +1321,8 @@ class MarketplaceFeatureTest extends TestCase
             ->assertCreated()
             ->assertJsonPath('order.seller_orders.0.items.0.listing_id', $buyNowListing->id)
             ->assertJsonPath('order.seller_orders.0.items.0.quantity', 2)
-            ->assertJsonPath('payment_url', 'https://app.sandbox.midtrans.com/snap/v2/vtweb/sandbox-token');
+            ->assertJsonMissingPath('payment_url')
+            ->assertJsonStructure(['payment_page_url']);
 
         $this->assertSame(
             '/payment/'.$checkout->json('order.id'),
@@ -1411,6 +1522,99 @@ class MarketplaceFeatureTest extends TestCase
             'provider_reference' => 'IRIS-SELLER-REQUEST',
             'status' => 'awaiting_approval',
         ]);
+    }
+
+    public function test_admin_can_confirm_manual_transfer_payout_without_midtrans(): void
+    {
+        [$seller, $shop] = $this->activeSeller();
+        $shop->payoutAccount()->create([
+            'bank_code' => 'bca',
+            'account_holder' => 'Pemilik Toko',
+            'account_number' => '123456789012',
+        ]);
+        SellerWallet::query()->create([
+            'shop_id' => $shop->id,
+            'available_balance' => 100000,
+            'pending_balance' => 0,
+            'currency' => 'IDR',
+        ]);
+
+        $withdrawalId = $this->actingAs($seller, 'sanctum')
+            ->postJson('/api/seller/payouts', ['amount' => 50000])
+            ->assertCreated()
+            ->json('withdrawal.id');
+        $admin = User::factory()->create(['role' => 'admin', 'status' => 'active']);
+
+        $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/admin/payouts/'.$withdrawalId.'/approve', [
+                'payout_method' => 'manual_transfer',
+                'transfer_reference' => 'BANK-TRANSFER-REF-01',
+            ])
+            ->assertOk()
+            ->assertJsonPath('withdrawal.status', 'paid')
+            ->assertJsonPath('withdrawal.payout_provider', 'manual_transfer')
+            ->assertJsonPath('withdrawal.provider_reference', 'BANK-TRANSFER-REF-01')
+            ->assertJsonMissing(['account_number' => '123456789012']);
+
+        $this->assertSame(
+            50000.0,
+            (float) SellerWallet::query()->where('shop_id', $shop->id)->value('available_balance')
+        );
+        $this->assertDatabaseHas('seller_ledger_entries', [
+            'entry_type' => 'seller_payout',
+            'source_type' => 'withdrawal_request',
+            'idempotency_key' => 'withdrawal:'.$withdrawalId.':debit',
+        ]);
+    }
+
+    public function test_admin_can_create_and_confirm_manual_payout(): void
+    {
+        [, $shop] = $this->activeSeller();
+        $shop->payoutAccount()->create([
+            'bank_code' => 'bca',
+            'account_holder' => 'Pemilik Toko',
+            'account_number' => '123456789012',
+        ]);
+        SellerWallet::query()->create([
+            'shop_id' => $shop->id,
+            'available_balance' => 100000,
+            'pending_balance' => 0,
+            'currency' => 'IDR',
+        ]);
+        $admin = User::factory()->create(['role' => 'admin', 'status' => 'active']);
+
+        $withdrawalId = $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/admin/payouts', [
+                'shop_id' => $shop->id,
+                'amount' => 50000,
+                'payout_method' => 'manual_transfer',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('withdrawal.status', 'pending')
+            ->assertJsonPath('withdrawal.payout_provider', 'manual_transfer')
+            ->json('withdrawal.id');
+
+        $this->assertSame(
+            100000.0,
+            (float) SellerWallet::query()->where('shop_id', $shop->id)->value('available_balance')
+        );
+        $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/admin/payouts/'.$withdrawalId.'/approve')
+            ->assertStatus(409);
+
+        $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/admin/payouts/'.$withdrawalId.'/approve', [
+                'payout_method' => 'manual_transfer',
+                'transfer_reference' => 'MANUAL-TRANSFER-REF-01',
+            ])
+            ->assertOk()
+            ->assertJsonPath('withdrawal.status', 'paid')
+            ->assertJsonPath('withdrawal.provider_reference', 'MANUAL-TRANSFER-REF-01');
+
+        $this->assertSame(
+            50000.0,
+            (float) SellerWallet::query()->where('shop_id', $shop->id)->value('available_balance')
+        );
     }
 
     public function test_admin_can_create_approve_and_confirm_midtrans_ewallet_payout_without_exposing_account_number(): void
@@ -1975,12 +2179,12 @@ class MarketplaceFeatureTest extends TestCase
         $this->assertDatabaseHas('payments', ['status' => 'failed']);
     }
 
-    public function test_checkout_marks_payment_unknown_when_snap_response_has_no_valid_payment_url(): void
+    public function test_checkout_marks_payment_unknown_when_snap_response_has_no_token(): void
     {
         $this->enableMidtrans();
         Http::fake([
             'https://app.sandbox.midtrans.com/snap/v1/transactions' => Http::response([
-                'token' => 'sandbox-token',
+                'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v2/vtweb/sandbox-token',
             ], 201),
         ]);
         [, $shop, $category] = $this->activeSeller();
@@ -2030,7 +2234,7 @@ class MarketplaceFeatureTest extends TestCase
         $this->assertDatabaseHas('payments', ['status' => 'provider_unknown']);
     }
 
-    public function test_checkout_accepts_midtrans_snap_redirect_paths_on_the_sandbox_host(): void
+    public function test_checkout_returns_snap_token_for_in_page_payment(): void
     {
         $this->enableMidtrans();
         Http::fake([
@@ -2069,18 +2273,16 @@ class MarketplaceFeatureTest extends TestCase
         ]);
 
         $shippingRateId = $this->shippingRateFor($shop);
-        $this->actingAs($buyer, 'sanctum')
+        $checkout = $this->actingAs($buyer, 'sanctum')
             ->postJson('/api/orders/checkout', [
                 'address_id' => $address->id,
                 'shipping_rate_ids' => [$shop->id => $shippingRateId],
                 'listing_id' => $listing->id,
                 'quantity' => 1,
             ])
-            ->assertCreated()
-            ->assertJsonPath(
-                'payment_url',
-                'https://app.sandbox.midtrans.com/snap/v4/redirection/sandbox-token'
-            );
+            ->assertCreated();
+        $checkout->assertJsonPath('payment_page_url', '/payment/'.$checkout->json('order.id'))
+            ->assertJsonMissingPath('payment_url');
     }
 
     public function test_customer_can_cancel_pending_order_and_stock_is_restored(): void
@@ -2202,7 +2404,9 @@ class MarketplaceFeatureTest extends TestCase
             'status' => 'pending',
             'expired_at' => now()->addHour(),
             'provider_response' => [
-                'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v2/vtweb/test-token',
+                'snap_token' => 'test-token',
+                'client_key' => 'test-client-key',
+                'environment' => 'sandbox',
             ],
         ]);
         $expiredOrder = $buyer->orders()->create([
@@ -2220,7 +2424,9 @@ class MarketplaceFeatureTest extends TestCase
             'status' => 'pending',
             'expired_at' => now()->subMinute(),
             'provider_response' => [
-                'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v2/vtweb/expired-token',
+                'snap_token' => 'expired-token',
+                'client_key' => 'test-client-key',
+                'environment' => 'sandbox',
             ],
         ]);
         $unknownOrder = $buyer->orders()->create([
@@ -2242,10 +2448,12 @@ class MarketplaceFeatureTest extends TestCase
         $orders = collect($response->json('data'))->keyBy('id');
 
         $this->assertSame(
-            'https://app.sandbox.midtrans.com/snap/v2/vtweb/test-token',
-            $orders[$activeOrder->id]['payment_url']
+            'test-token',
+            $orders[$activeOrder->id]['payment_token']
         );
-        $this->assertNull($orders[$expiredOrder->id]['payment_url']);
+        $this->assertSame('test-client-key', $orders[$activeOrder->id]['payment_client_key']);
+        $this->assertNull($orders[$expiredOrder->id]['payment_token']);
+        $this->assertArrayNotHasKey('payment_url', $orders[$activeOrder->id]);
         $this->assertArrayNotHasKey('provider_response', $orders[$activeOrder->id]['payments'][0]);
         $this->assertFalse($orders[$unknownOrder->id]['can_cancel']);
     }

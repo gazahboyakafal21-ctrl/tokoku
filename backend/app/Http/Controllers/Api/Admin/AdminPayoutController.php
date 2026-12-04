@@ -45,6 +45,7 @@ class AdminPayoutController extends Controller
             'shops' => $shops,
             'withdrawals' => $withdrawals->through(fn (WithdrawalRequest $withdrawal) => $this->withdrawalData($withdrawal)),
             'payout_configured' => $this->payoutCredentialsAvailable(),
+            'manual_payout_enabled' => true,
         ]);
     }
 
@@ -53,18 +54,22 @@ class AdminPayoutController extends Controller
         $validated = $request->validate([
             'shop_id' => ['required', 'integer', 'exists:shops,id'],
             'amount' => ['required', 'numeric', 'integer', 'min:1000', 'max:1000000000'],
+            'payout_method' => ['sometimes', 'in:midtrans_iris,manual_transfer'],
         ]);
+        $payoutMethod = $validated['payout_method'] ?? 'midtrans_iris';
 
-        try {
-            $gateway = $midtrans->gateway();
-            if (empty($gateway->credentials['iris_creator_key'])) {
-                return response()->json(['message' => 'Kredensial Midtrans Iris Creator belum dikonfigurasi.'], 503);
+        if ($payoutMethod === 'midtrans_iris') {
+            try {
+                $gateway = $midtrans->gateway();
+                if (empty($gateway->credentials['iris_creator_key'])) {
+                    return response()->json(['message' => 'Kredensial Midtrans Iris Creator belum dikonfigurasi.'], 503);
+                }
+            } catch (\RuntimeException $exception) {
+                return response()->json(['message' => $exception->getMessage()], 503);
             }
-        } catch (\RuntimeException $exception) {
-            return response()->json(['message' => $exception->getMessage()], 503);
         }
 
-        $withdrawal = DB::transaction(function () use ($request, $validated, $wallets) {
+        $withdrawal = DB::transaction(function () use ($request, $validated, $wallets, $payoutMethod) {
             $shop = Shop::query()->whereKey($validated['shop_id'])->lockForUpdate()->firstOrFail();
             $account = SellerPayoutAccount::query()
                 ->where('shop_id', $shop->id)
@@ -88,28 +93,48 @@ class AdminPayoutController extends Controller
                 'withdrawal_number' => 'WD-'.Str::upper(Str::random(16)),
                 'amount' => $amount,
                 'currency' => 'IDR',
-                'payout_provider' => 'midtrans_iris',
+                'payout_provider' => $payoutMethod,
                 'destination_type' => 'bank_account',
                 'destination_details_encrypted' => [
                     'bank_code' => $account->bank_code,
                     'account_holder' => $account->account_holder,
                     'account_number' => $account->account_number,
                 ],
-                'status' => 'submitting',
-                'notes' => 'Pencairan melalui Midtrans Iris.',
+                'status' => $payoutMethod === 'manual_transfer' ? 'pending' : 'submitting',
+                'notes' => $payoutMethod === 'manual_transfer'
+                    ? 'Payout manual menunggu konfirmasi transfer admin.'
+                    : 'Pencairan melalui Midtrans Iris.',
             ]);
 
-            $wallets->debitForWithdrawal(
-                $wallet,
-                $amount,
-                'withdrawal:'.$withdrawal->id.':debit',
-                'Saldo dicadangkan untuk pencairan '.$withdrawal->withdrawal_number.'.'
-            );
+            if ($payoutMethod === 'midtrans_iris') {
+                $wallets->debitForWithdrawal(
+                    $wallet,
+                    $amount,
+                    'withdrawal:'.$withdrawal->id.':debit',
+                    'Saldo dicadangkan untuk pencairan '.$withdrawal->withdrawal_number.'.'
+                );
+            }
 
-            $this->recordStatus($request, $withdrawal, null, 'submitting', 'Saldo dicadangkan.');
+            $initialStatus = $payoutMethod === 'manual_transfer' ? 'pending' : 'submitting';
+            $this->recordStatus(
+                $request,
+                $withdrawal,
+                null,
+                $initialStatus,
+                $payoutMethod === 'manual_transfer'
+                    ? 'Payout manual dibuat dan menunggu konfirmasi transfer admin.'
+                    : 'Saldo dicadangkan.'
+            );
 
             return $withdrawal->load('wallet.shop.user');
         });
+
+        if ($payoutMethod === 'manual_transfer') {
+            return response()->json([
+                'message' => 'Payout manual dibuat. Transfer dana ke rekening seller, lalu konfirmasikan dengan referensi transfer.',
+                'withdrawal' => $this->withdrawalData($withdrawal),
+            ], 201);
+        }
 
         $destination = $withdrawal->destination_details_encrypted;
         $sellerEmail = $withdrawal->wallet->shop->user?->email ?? '';
@@ -164,9 +189,12 @@ class AdminPayoutController extends Controller
         int $withdrawalId,
         MidtransService $midtrans,
         SellerWalletService $wallets
-    ): JsonResponse
-    {
+    ): JsonResponse {
         $withdrawal = WithdrawalRequest::query()->findOrFail($withdrawalId);
+        if ($withdrawal->status === 'pending'
+            && $request->input('payout_method') === 'manual_transfer') {
+            return $this->approveManualPayout($request, $withdrawal, $wallets);
+        }
         if ($withdrawal->status === 'pending') {
             return $this->approvePendingRequest($request, $withdrawal, $midtrans, $wallets);
         }
@@ -210,6 +238,60 @@ class AdminPayoutController extends Controller
         return response()->json([
             'message' => 'Payout disetujui dan sedang diproses Midtrans.',
             'withdrawal' => $this->withdrawalData($withdrawal->fresh(['wallet.shop.user'])),
+        ]);
+    }
+
+    private function approveManualPayout(
+        Request $request,
+        WithdrawalRequest $withdrawal,
+        SellerWalletService $wallets
+    ): JsonResponse {
+        $validated = $request->validate([
+            'payout_method' => ['required', 'in:manual_transfer'],
+            'transfer_reference' => ['required', 'string', 'max:150'],
+            'note' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $updated = DB::transaction(function () use ($request, $withdrawal, $wallets, $validated) {
+            $locked = WithdrawalRequest::query()->lockForUpdate()->findOrFail($withdrawal->id);
+            if ($locked->status !== 'pending') {
+                abort(409, 'Permintaan payout ini sudah diproses.');
+            }
+
+            $wallet = SellerWallet::query()->lockForUpdate()->findOrFail($locked->wallet_id);
+            $amount = (float) $locked->amount;
+            if ($amount > (float) $wallet->available_balance) {
+                abort(422, 'Saldo tersedia tidak mencukupi untuk pencairan ini.');
+            }
+
+            $wallets->debitForWithdrawal(
+                $wallet,
+                $amount,
+                'withdrawal:'.$locked->id.':debit',
+                'Saldo dicairkan melalui transfer manual '.$locked->withdrawal_number.'.'
+            );
+            $note = trim((string) ($validated['note'] ?? ''));
+            $locked->update([
+                'payout_provider' => 'manual_transfer',
+                'provider_reference' => trim($validated['transfer_reference']),
+                'status' => 'paid',
+                'processed_at' => now(),
+                'notes' => $note !== '' ? $note : 'Transfer manual dikonfirmasi admin.',
+            ]);
+            $this->recordStatus(
+                $request,
+                $locked,
+                'pending',
+                'paid',
+                'Admin mengonfirmasi transfer manual. Referensi: '.trim($validated['transfer_reference'])
+            );
+
+            return $locked->fresh(['wallet.shop.user']);
+        });
+
+        return response()->json([
+            'message' => 'Transfer manual dikonfirmasi dan saldo seller telah dicairkan.',
+            'withdrawal' => $this->withdrawalData($updated),
         ]);
     }
 
@@ -324,6 +406,12 @@ class AdminPayoutController extends Controller
         MidtransService $midtrans,
         SellerWalletService $wallets
     ): JsonResponse {
+        if ($withdrawal->payout_provider === 'manual_transfer') {
+            return response()->json([
+                'message' => 'Payout ini menggunakan transfer manual. Konfirmasikan setelah transfer dilakukan.',
+            ], 409);
+        }
+
         try {
             $gateway = $midtrans->gateway();
             if (empty($gateway->credentials['iris_creator_key'])) {
@@ -508,6 +596,7 @@ class AdminPayoutController extends Controller
             'id' => $withdrawal->id,
             'withdrawal_number' => $withdrawal->withdrawal_number,
             'amount' => (float) $withdrawal->amount,
+            'payout_provider' => $withdrawal->payout_provider,
             'status' => $withdrawal->status,
             'provider_reference' => $withdrawal->provider_reference,
             'processed_at' => $withdrawal->processed_at,

@@ -77,7 +77,7 @@ class CheckoutShippingResolver
             ->lockForUpdate()
             ->first();
 
-        if (!$destination || !$destination->zone?->is_active) {
+        if (! $destination || ! $destination->zone?->is_active) {
             $this->invalid(
                 'shipping_rate_ids',
                 'Zona pengiriman alamat tujuan belum tersedia.'
@@ -91,7 +91,7 @@ class CheckoutShippingResolver
             $shopId = (int) $shopId;
             $shop = $lockedShops->get($shopId);
 
-            if (!$shop || empty($shop->postal_code)) {
+            if (! $shop || empty($shop->postal_code)) {
                 $this->invalid(
                     'shipping_rate_ids',
                     'Kode pos asal toko belum tersedia.'
@@ -105,7 +105,7 @@ class CheckoutShippingResolver
                 ->lockForUpdate()
                 ->first();
 
-            if (!$origin || !$origin->zone?->is_active) {
+            if (! $origin || ! $origin->zone?->is_active) {
                 $this->invalid(
                     'shipping_rate_ids',
                     'Zona pengiriman asal toko belum tersedia.'
@@ -116,7 +116,7 @@ class CheckoutShippingResolver
                 ?? $selectedRateIds[$shopId]
                 ?? null;
 
-            if (!is_numeric($rateId) || (int) $rateId < 1) {
+            if (! is_numeric($rateId) || (int) $rateId < 1) {
                 $this->invalid(
                     'shipping_rate_ids',
                     'Pilihan tarif pengiriman tidak valid.'
@@ -126,7 +126,7 @@ class CheckoutShippingResolver
             // Baca service_id terlebih dahulu untuk menentukan urutan penguncian.
             $ratePreview = ShippingRate::query()->find((int) $rateId);
 
-            if (!$ratePreview) {
+            if (! $ratePreview) {
                 $this->invalid(
                     'shipping_rate_ids',
                     'Tarif pengiriman yang dipilih tidak ditemukan.'
@@ -138,7 +138,7 @@ class CheckoutShippingResolver
                 ->lockForUpdate()
                 ->first();
 
-            if (!$service || !$service->is_active) {
+            if (! $service || ! $service->is_active) {
                 $this->invalid(
                     'shipping_rate_ids',
                     'Layanan pengiriman sudah tidak aktif.'
@@ -150,7 +150,7 @@ class CheckoutShippingResolver
                 ->lockForUpdate()
                 ->first();
 
-            if (!$carrier || !$carrier->is_active) {
+            if (! $carrier || ! $carrier->is_active) {
                 $this->invalid(
                     'shipping_rate_ids',
                     'Kurir yang dipilih sudah tidak aktif.'
@@ -163,14 +163,14 @@ class CheckoutShippingResolver
                 ->first();
 
             if (
-                !$rate
+                ! $rate
                 || (int) $rate->shipping_service_id !== (int) $service->id
-                || !$rate->is_active
-                || !$rate->verified_at
+                || ! $rate->is_active
+                || ! $rate->verified_at
                 || $rate->verified_at->isFuture()
-                || !is_string($rate->source_url)
-                || !str_starts_with(strtolower($rate->source_url), 'https://')
-                || !$rate->effective_from
+                || ! is_string($rate->source_url)
+                || ! str_starts_with(strtolower($rate->source_url), 'https://')
+                || ! $rate->effective_from
                 || $rate->effective_from->gt(today())
                 || ($rate->effective_until && $rate->effective_until->lt(today()))
                 || (int) $rate->origin_zone_id !== (int) $origin->shipping_zone_id
@@ -213,7 +213,7 @@ class CheckoutShippingResolver
                 $weight['billable_weight_grams']
             );
 
-            if (!$matchedRate || (int) $matchedRate->id !== (int) $rate->id) {
+            if (! $matchedRate || (int) $matchedRate->id !== (int) $rate->id) {
                 $this->invalid(
                     'shipping_rate_ids',
                     'Pilihan tarif tidak lagi cocok dengan berat dan rute pengiriman.'
@@ -235,6 +235,7 @@ class CheckoutShippingResolver
                 'shipping_details' => [
                     'carrier_id' => $carrier->id,
                     'carrier' => $carrier->name,
+                    'carrier_website' => $carrier->website,
                     'service_id' => $service->id,
                     'service' => $service->name,
                     'rate_id' => $rate->id,

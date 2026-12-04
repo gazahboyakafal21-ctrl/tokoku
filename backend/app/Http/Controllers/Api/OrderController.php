@@ -18,12 +18,12 @@ use App\Models\SellerOrderStatusHistory;
 use App\Models\ServiceOrder;
 use App\Models\ServiceOrderStatusHistory;
 use App\Models\Shop;
-use App\Services\MidtransService;
 use App\Services\CheckoutPriceCalculator;
 use App\Services\CheckoutShippingResolver;
 use App\Services\CheckoutVoucherResolver;
-use App\Services\ServiceOrderPaymentSettlement;
+use App\Services\MidtransService;
 use App\Services\SellerWalletService;
+use App\Services\ServiceOrderPaymentSettlement;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -40,6 +40,9 @@ class OrderController extends Controller
             ->where('user_id', $request->user()->id)
             ->with([
                 'sellerOrders.shop:id,name,slug',
+                'sellerOrders.reviews' => fn ($reviews) => $reviews
+                    ->where('reviewer_user_id', $request->user()->id),
+                'sellerOrders.shipments',
                 'sellerOrders.items.serviceOrder.milestones',
                 'sellerOrders.items.serviceOrder.deliverables',
                 'payments.transferProofs',
@@ -61,6 +64,8 @@ class OrderController extends Controller
             ->where('user_id', $request->user()->id)
             ->with([
                 'sellerOrders.shop:id,name,slug',
+                'sellerOrders.reviews' => fn ($reviews) => $reviews
+                    ->where('reviewer_user_id', $request->user()->id),
                 'sellerOrders.items.serviceOrder.milestones',
                 'sellerOrders.items.serviceOrder.deliverables',
                 'sellerOrders.shipments',
@@ -79,15 +84,14 @@ class OrderController extends Controller
         CheckoutPriceCalculator $priceCalculator,
         CheckoutShippingResolver $shippingResolver,
         CheckoutVoucherResolver $voucherResolver
-    ): JsonResponse
-    {
+    ): JsonResponse {
         $validated = $request->validate([
             'address_id' => ['required', 'integer'],
             'listing_id' => ['nullable', 'integer'],
             'variant_id' => ['nullable', 'integer', 'exists:listing_variants,id'],
             'quantity' => ['required_with:listing_id', 'integer', 'min:1', 'max:100'],
             'notes' => ['nullable', 'string', 'max:1000'],
-            'payment_method' => ['sometimes', 'required', 'in:manual,manual_transfer,midtrans'],
+            'payment_method' => ['sometimes', 'required', 'in:manual,manual_transfer,midtrans,cod'],
             'shipping_rate_ids' => ['sometimes', 'array'],
             'shipping_rate_ids.*' => ['required', 'integer', 'min:1'],
             'voucher_claim_id' => ['nullable', 'integer', 'min:1'],
@@ -97,7 +101,11 @@ class OrderController extends Controller
             ->where('provider', 'midtrans')
             ->where('is_active', true)
             ->first();
-        $midtransEnabled = $midtransGateway !== null;
+        $midtransCredentials = $midtransGateway?->credentials ?? [];
+        $midtransClientKey = $midtransCredentials['client_key'] ?? null;
+        $midtransEnabled = $midtransGateway !== null
+            && is_string($midtransClientKey)
+            && trim($midtransClientKey) !== '';
 
         $paymentMethod = $validated['payment_method']
             ?? ($midtransEnabled ? 'midtrans' : 'manual_transfer');
@@ -106,7 +114,7 @@ class OrderController extends Controller
             $paymentMethod = 'manual_transfer';
         }
 
-        if ($paymentMethod === 'midtrans' && !$midtransEnabled) {
+        if ($paymentMethod === 'midtrans' && ! $midtransEnabled) {
             return response()->json([
                 'message' => 'Pembayaran Midtrans segera hadir. Saat ini gunakan Transfer Manual.',
             ], 409);
@@ -257,6 +265,15 @@ class OrderController extends Controller
             }
         }
 
+        if ($paymentMethod === 'cod' && $items->contains(
+            fn ($item) => $item->listing->type !== 'product'
+                || $item->listing->category?->slug === 'assets'
+        )) {
+            throw ValidationException::withMessages([
+                'payment_method' => ['COD hanya tersedia untuk pesanan barang fisik.'],
+            ]);
+        }
+
         if ($paymentMethod === 'manual_transfer') {
             $manualSetting = PlatformSetting::query()
                 ->where('setting_key', 'manual_transfer_account')
@@ -264,7 +281,7 @@ class OrderController extends Controller
             $manualAccount = $manualSetting?->setting_value ?? [];
 
             if (
-                !is_array($manualAccount)
+                ! is_array($manualAccount)
                 || empty($manualAccount['bank_name'])
                 || empty($manualAccount['account_number'])
                 || empty($manualAccount['account_holder'])
@@ -273,17 +290,21 @@ class OrderController extends Controller
                     'message' => 'Rekening transfer manual SiTOKO belum dikonfigurasi oleh admin.',
                 ], 503);
             }
-        } else {
+        } elseif ($paymentMethod === 'midtrans') {
             try {
                 $gateway = $midtrans->gateway();
                 $credentials = $gateway->credentials ?? [];
                 $serverKey = $credentials['server_key'] ?? null;
+                $clientKey = $credentials['client_key'] ?? null;
             } catch (\RuntimeException $exception) {
                 return response()->json(['message' => $exception->getMessage()], 503);
             }
 
-            if (!is_string($serverKey) || trim($serverKey) === '') {
+            if (! is_string($serverKey) || trim($serverKey) === '') {
                 return response()->json(['message' => 'Server Key Midtrans belum dikonfigurasi.'], 503);
+            }
+            if (! is_string($clientKey) || trim($clientKey) === '') {
+                return response()->json(['message' => 'Client Key Midtrans belum dikonfigurasi untuk pembayaran di halaman SiTOKO.'], 503);
             }
         }
 
@@ -345,7 +366,7 @@ class OrderController extends Controller
 
             $voucherReservation = null;
 
-            if (!empty($validated['voucher_claim_id'])) {
+            if (! empty($validated['voucher_claim_id'])) {
                 $voucherReservation = $voucherResolver->resolve(
                     (int) $validated['voucher_claim_id'],
                     (int) $request->user()->id,
@@ -514,13 +535,21 @@ class OrderController extends Controller
 
             $order->payments()->create([
                 'payment_number' => 'PAY-'.strtoupper(Str::random(10)),
-                'provider' => $paymentMethod === 'manual_transfer' ? 'manual_transfer' : 'midtrans',
+                'provider' => match ($paymentMethod) {
+                    'manual_transfer' => 'manual_transfer',
+                    'cod' => 'cod',
+                    default => 'midtrans',
+                },
                 'provider_reference' => $orderNumber,
                 'amount' => $paymentAmount,
                 'currency' => 'IDR',
-                'payment_method' => $paymentMethod === 'manual_transfer' ? 'bank_transfer' : 'snap',
+                'payment_method' => match ($paymentMethod) {
+                    'manual_transfer' => 'bank_transfer',
+                    'cod' => 'cash_on_delivery',
+                    default => 'snap',
+                },
                 'status' => 'pending',
-                'expired_at' => now()->addDay(),
+                'expired_at' => $paymentMethod === 'cod' ? null : now()->addDay(),
                 'provider_response' => [],
             ]);
 
@@ -533,18 +562,20 @@ class OrderController extends Controller
         $order = $checkoutResult['order'];
         $paymentAmount = $checkoutResult['payment_amount'];
 
-        if ($paymentMethod === 'manual_transfer') {
+        if (in_array($paymentMethod, ['manual_transfer', 'cod'], true)) {
             if ($cart) {
                 $cart->items()->whereIn('id', $cartItemIds)->delete();
             }
 
             return response()->json([
-                'message' => 'Pesanan berhasil dibuat. Lanjutkan pembayaran melalui Transfer Manual SiTOKO.',
+                'message' => $paymentMethod === 'cod'
+                    ? 'Pesanan COD berhasil dibuat. Pembayaran dilakukan saat barang diterima.'
+                    : 'Pesanan berhasil dibuat. Lanjutkan pembayaran melalui Transfer Manual SiTOKO.',
                 'order' => $order->load([
                     'sellerOrders.items',
                     'payments.transferProofs',
                 ]),
-                'payment_method' => 'manual_transfer',
+                'payment_method' => $paymentMethod,
                 'payment_page_url' => '/payment/'.$order->id,
             ], 201);
         }
@@ -592,15 +623,20 @@ class OrderController extends Controller
             && str_starts_with($redirectPath, '/snap/')
             && strlen($redirectPath) > strlen('/snap/');
 
+        $responseToken = $providerResponse->json('token');
         if (
             $providerResponse->successful()
-            && is_string($redirectUrl)
-            && parse_url($redirectUrl, PHP_URL_SCHEME) === 'https'
-            && $redirectHost === $expectedHost
-            && $redirectPathIsSnap
+            && is_string($responseToken)
+            && trim($responseToken) !== ''
+            && is_string($clientKey)
+            && trim($clientKey) !== ''
         ) {
             $order->payments()->firstOrFail()->update([
-                'provider_response' => ['redirect_url' => $redirectUrl],
+                'provider_response' => [
+                    'snap_token' => $responseToken,
+                    'client_key' => $clientKey,
+                    'environment' => $gateway->environment,
+                ],
             ]);
             if ($cart) {
                 $cart->items()->whereIn('id', $cartItemIds)->delete();
@@ -609,13 +645,11 @@ class OrderController extends Controller
             return response()->json([
                 'message' => 'Pesanan berhasil dibuat. Selesaikan pembayaran melalui Midtrans.',
                 'order' => $order->load(['sellerOrders.items', 'payments']),
-                'payment_url' => $redirectUrl,
                 'payment_page_url' => '/payment/'.$order->id,
             ], 201);
         }
 
         $providerStatus = $providerResponse->status();
-        $responseToken = $providerResponse->json('token');
         $diagnostics = [
             'order_number' => $order->order_number,
             'http_status' => $providerStatus,
@@ -677,8 +711,7 @@ class OrderController extends Controller
         Request $request,
         CheckoutVoucherResolver $voucherResolver,
         int $orderId
-    ): JsonResponse
-    {
+    ): JsonResponse {
         $userId = $request->user()->id;
         abort_unless(
             Order::query()->whereKey($orderId)->where('user_id', $userId)->exists(),
@@ -702,6 +735,7 @@ class OrderController extends Controller
                 $order->status !== 'pending'
                 || $order->payment_status !== 'pending'
                 || $payment?->status !== 'pending'
+                || $order->sellerOrders()->where('status', '!=', 'pending')->exists()
             ) {
                 return false;
             }
@@ -727,34 +761,39 @@ class OrderController extends Controller
             ->sortByDesc('id')
             ->first();
         $providerResponse = $payment?->provider_response;
-        $redirectUrl = is_array($providerResponse)
-            ? ($providerResponse['redirect_url'] ?? null)
+        $snapToken = is_array($providerResponse)
+            ? ($providerResponse['snap_token'] ?? null)
             : null;
-        $host = is_string($redirectUrl) ? parse_url($redirectUrl, PHP_URL_HOST) : null;
-        $path = is_string($redirectUrl) ? parse_url($redirectUrl, PHP_URL_PATH) : null;
-        $isMidtransSnapUrl = is_string($redirectUrl)
-            && parse_url($redirectUrl, PHP_URL_SCHEME) === 'https'
-            && in_array($host, ['app.midtrans.com', 'app.sandbox.midtrans.com'], true)
-            && is_string($path)
-            && str_starts_with($path, '/snap/')
-            && strlen($path) > strlen('/snap/');
+        $clientKey = is_array($providerResponse)
+            ? ($providerResponse['client_key'] ?? null)
+            : null;
         $canCancel = $order->status === 'pending'
             && $order->payment_status === 'pending'
             && $payment?->status === 'pending';
         $canContinuePayment = $payment?->status === 'pending'
             && $payment->expired_at?->isFuture()
-            && $isMidtransSnapUrl;
+            && $payment->provider === 'midtrans'
+            && is_string($snapToken)
+            && $snapToken !== ''
+            && is_string($clientKey)
+            && $clientKey !== '';
 
         $order->setAttribute('can_cancel', $canCancel);
-        $order->setAttribute('payment_url', $canContinuePayment ? $redirectUrl : null);
+        $order->setAttribute('payment_token', $canContinuePayment ? $snapToken : null);
+        $order->setAttribute('payment_client_key', $canContinuePayment ? $clientKey : null);
+        $order->setAttribute(
+            'payment_environment',
+            $canContinuePayment && ($providerResponse['environment'] ?? null) === 'production'
+                ? 'production'
+                : 'sandbox'
+        );
         $order->setAttribute('payment_expires_at', $payment?->expired_at);
     }
 
     private function cancelUnpaidOrder(
         Order $order,
         CheckoutVoucherResolver $voucherResolver
-    ): void
-    {
+    ): void {
         DB::transaction(function () use ($order, $voucherResolver) {
             $lockedOrder = Order::query()->lockForUpdate()->findOrFail($order->id);
             $this->cancelLockedOrder($lockedOrder, $voucherResolver);
@@ -764,8 +803,7 @@ class OrderController extends Controller
     private function cancelLockedOrder(
         Order $order,
         CheckoutVoucherResolver $voucherResolver
-    ): void
-    {
+    ): void {
         if ($order->payment_status === 'paid' || $order->status === 'cancelled') {
             return;
         }
@@ -803,8 +841,7 @@ class OrderController extends Controller
         SellerWalletService $wallets,
         CheckoutVoucherResolver $voucherResolver,
         ServiceOrderPaymentSettlement $paymentSettlement
-    ): JsonResponse
-    {
+    ): JsonResponse {
         $payload = $request->all();
         if (! $midtrans->notificationSignatureIsValid($payload)) {
             return response()->json(['message' => 'Signature not valid.'], 403);
@@ -942,6 +979,7 @@ class OrderController extends Controller
             ->where('shop_id', $shop->id)
             ->with([
                 'order.user:id,name,email',
+                'order.payments:id,order_id,provider,status',
                 'items.serviceOrder.milestones',
                 'items.serviceOrder.deliverables',
                 'items',
@@ -957,7 +995,8 @@ class OrderController extends Controller
     public function updateSellerStatus(
         Request $request,
         int $sellerOrderId,
-        SellerWalletService $wallets
+        SellerWalletService $wallets,
+        CheckoutVoucherResolver $voucherResolver
     ): JsonResponse {
         $shop = $request->user()->shop;
         if (! $shop?->isAvailable()) {
@@ -971,7 +1010,7 @@ class OrderController extends Controller
             'note' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $sellerOrder = DB::transaction(function () use ($sellerOrderId, $shop, $validated, $wallets) {
+        $sellerOrder = DB::transaction(function () use ($sellerOrderId, $shop, $validated, $wallets, $voucherResolver) {
             $lockedShop = Shop::query()->lockForUpdate()->find($shop->id);
             if (! $lockedShop?->isAvailable()) {
                 abort(403, 'Toko tidak aktif atau sedang ditangguhkan.');
@@ -984,9 +1023,13 @@ class OrderController extends Controller
                 ->lockForUpdate()
                 ->firstOrFail();
 
+            $isCodOrder = $sellerOrder->order?->payments()
+                ->where('provider', 'cod')
+                ->exists() ?? false;
             if (
                 in_array($validated['status'], ['processing', 'shipped', 'completed'], true)
                 && ! in_array($sellerOrder->order?->payment_status, ['paid', 'partially_paid'], true)
+                && ! $isCodOrder
             ) {
                 abort(422, 'Pesanan hanya dapat diproses setelah pembayaran terkonfirmasi.');
             }
@@ -995,6 +1038,18 @@ class OrderController extends Controller
             $hasProductItems = $sellerOrder->items()->where('listing_type', 'product')->exists();
             if ($hasServiceItems && ! $hasProductItems && $validated['status'] === 'shipped') {
                 abort(422, 'Pesanan layanan diselesaikan dengan mengunggah file hasil, bukan mengirim barang.');
+            }
+            if ($hasProductItems && $validated['status'] === 'shipped'
+                && (trim((string) ($validated['tracking_number'] ?? '')) === ''
+                    || trim((string) ($validated['carrier'] ?? '')) === '')) {
+                abort(422, 'Pilih kurir dan masukkan nomor resi sebelum mengirim pesanan.');
+            }
+            if (
+                $hasProductItems
+                && $validated['status'] === 'completed'
+                && $sellerOrder->status !== 'shipped'
+            ) {
+                abort(422, 'Pesanan barang hanya dapat diselesaikan setelah nomor resi disimpan dan barang dikirim.');
             }
             if (
                 $hasServiceItems
@@ -1019,9 +1074,19 @@ class OrderController extends Controller
             ]);
 
             if ($validated['status'] === 'shipped') {
+                $shippingDetails = $sellerOrder->shipping_details ?? [];
+                $selectedCarrier = $shippingDetails['carrier'] ?? null;
+                if (
+                    is_string($selectedCarrier)
+                    && trim($selectedCarrier) !== ''
+                    && strcasecmp(trim($selectedCarrier), trim($validated['carrier'])) !== 0
+                ) {
+                    abort(422, 'Kurir harus sesuai dengan pilihan pengiriman saat checkout.');
+                }
                 $sellerOrder->shipments()->create([
-                    'carrier' => $validated['carrier'] ?? null,
-                    'tracking_number' => $validated['tracking_number'] ?? null,
+                    'carrier' => trim($validated['carrier']),
+                    'shipping_service' => $shippingDetails['service'] ?? null,
+                    'tracking_number' => trim($validated['tracking_number']),
                     'status' => 'shipped',
                     'shipped_at' => now(),
                 ]);
@@ -1029,7 +1094,23 @@ class OrderController extends Controller
 
             if ($validated['status'] === 'completed') {
                 $sellerOrder->shipments()->update(['status' => 'delivered', 'delivered_at' => now()]);
-                $wallets->creditCompletedOrder($sellerOrder);
+                $order = $sellerOrder->order;
+                $codPayment = $order?->payments()->where('provider', 'cod')->first();
+                if ($codPayment && $order->sellerOrders()->where('status', '!=', 'completed')->doesntExist()) {
+                    $codPayment->update([
+                        'status' => 'paid',
+                        'paid_at' => now(),
+                        'provider_reference' => 'COD-'.$order->order_number,
+                    ]);
+                    $order->update(['payment_status' => 'paid']);
+                    $voucherResolver->markUsedForOrder((int) $order->id);
+                    $order->load('sellerOrders.commission', 'sellerOrders.order');
+                    foreach ($order->sellerOrders as $completedSellerOrder) {
+                        $wallets->creditCompletedOrder($completedSellerOrder);
+                    }
+                } else {
+                    $wallets->creditCompletedOrder($sellerOrder);
+                }
             }
 
             return $sellerOrder;

@@ -288,6 +288,9 @@ class ServiceOrderController extends Controller
             try {
                 $gateway = $midtrans->gateway();
                 $credentials = $gateway->credentials ?? [];
+                if (! is_string($credentials['client_key'] ?? null) || trim($credentials['client_key']) === '') {
+                    throw new \RuntimeException('Client Key Midtrans belum dikonfigurasi untuk pembayaran di halaman SiTOKO.');
+                }
                 $response = $midtrans->createSnapTransaction($credentials, $gateway->environment, [
                     'transaction_details' => [
                         'order_id' => $payment->payment_number,
@@ -310,29 +313,20 @@ class ServiceOrderController extends Controller
                 return response()->json(['message' => $exception->getMessage()], 503);
             }
 
-            $redirectUrl = $response->json('redirect_url');
-            $expectedHost = $gateway->environment === 'production'
-                ? 'app.midtrans.com'
-                : 'app.sandbox.midtrans.com';
-            $host = is_string($redirectUrl) ? parse_url($redirectUrl, PHP_URL_HOST) : null;
-            $path = is_string($redirectUrl) ? parse_url($redirectUrl, PHP_URL_PATH) : null;
-            if (
-                ! $response->successful()
-                || ! is_string($redirectUrl)
-                || parse_url($redirectUrl, PHP_URL_SCHEME) !== 'https'
-                || $host !== $expectedHost
-                || ! is_string($path)
-                || ! str_starts_with($path, '/snap/')
-                || strlen($path) <= strlen('/snap/')
-            ) {
+            $snapToken = $response->json('token');
+            if (! $response->successful() || ! is_string($snapToken) || trim($snapToken) === '') {
                 $payment->update(['status' => 'provider_unknown']);
 
-                return response()->json(['message' => 'Status pembayaran Midtrans belum dapat dipastikan. Hubungi admin sebelum mencoba lagi.'], 502);
+                return response()->json(['message' => 'Token pembayaran Midtrans belum dapat dipastikan. Hubungi admin sebelum mencoba lagi.'], 502);
             }
 
             $payment->update([
                 'provider_reference' => $payment->payment_number,
-                'provider_response' => ['redirect_url' => $redirectUrl],
+                'provider_response' => [
+                    'snap_token' => $snapToken,
+                    'client_key' => $credentials['client_key'],
+                    'environment' => $gateway->environment,
+                ],
             ]);
         }
 
@@ -348,7 +342,10 @@ class ServiceOrderController extends Controller
         ];
 
         if ($payment->provider === 'midtrans') {
-            $response['payment_url'] = $payment->provider_response['redirect_url'] ?? null;
+            $providerResponse = $payment->provider_response ?? [];
+            $response['payment_token'] = $providerResponse['snap_token'] ?? null;
+            $response['payment_client_key'] = $providerResponse['client_key'] ?? null;
+            $response['payment_environment'] = $providerResponse['environment'] ?? 'sandbox';
         }
 
         return response()->json($response);

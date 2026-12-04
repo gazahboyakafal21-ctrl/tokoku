@@ -957,3 +957,33 @@
 .cart-shipping-disclaimer {
   opacity: 0.75;
 }
+
+.cart-payment-options {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.cart-payment-options label {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px;
+  border: 1px solid var(--border-color, #e5e7eb);
+  border-radius: 9px;
+  cursor: pointer;
+}
+
+.cart-payment-options label > span {
+  display: grid;
+  gap: 3px;
+}
+
+.cart-payment-options strong {
+  font-size: 0.88rem;
+}
+
+.cart-payment-options small {
+  color: #748096;
+  font-size: 0.76rem;
+}

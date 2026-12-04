@@ -49,8 +49,11 @@ class PaymentGatewayController extends Controller
         ]);
 
         $credentials = $this->cleanCredentials($validated['credentials'] ?? []);
-        if ($validated['provider'] === 'midtrans' && ! $this->hasServerKey($credentials)) {
-            abort(422, 'Midtrans memerlukan kredensial dengan nama field server_key.');
+        if (
+            $validated['provider'] === 'midtrans'
+            && (! $this->hasServerKey($credentials) || ! $this->hasClientKey($credentials))
+        ) {
+            abort(422, 'Midtrans memerlukan field server_key dan client_key.');
         }
 
         $gateway = DB::transaction(function () use ($request, $validated) {
@@ -113,7 +116,7 @@ class PaymentGatewayController extends Controller
                 array_intersect_key($oldCredentials, $incoming)
             ));
             $hasRequiredCredentials = $gateway->provider === 'midtrans'
-                ? $this->hasServerKey($effectiveCredentials)
+                ? $this->hasServerKey($effectiveCredentials) && $this->hasClientKey($effectiveCredentials)
                 : ! empty($effectiveCredentials);
 
             $environmentChanged = isset($validated['environment']) &&
@@ -121,7 +124,7 @@ class PaymentGatewayController extends Controller
 
             if (($validated['is_active'] ?? false) && ! $hasRequiredCredentials) {
                 abort(422, $gateway->provider === 'midtrans'
-                    ? 'Midtrans tidak dapat diaktifkan sebelum Server Key disimpan pada field server_key.'
+                    ? 'Midtrans tidak dapat diaktifkan sebelum Server Key dan Client Key disimpan.'
                     : 'Gateway tidak dapat diaktifkan sebelum kredensial API diisi.');
             }
 
@@ -181,6 +184,13 @@ class PaymentGatewayController extends Controller
             && trim($credentials['server_key']) !== '';
     }
 
+    private function hasClientKey(array $credentials): bool
+    {
+        return isset($credentials['client_key'])
+            && is_string($credentials['client_key'])
+            && trim($credentials['client_key']) !== '';
+    }
+
     private function safeData(PaymentGatewayConfig $gateway): array
     {
         return [
@@ -193,6 +203,8 @@ class PaymentGatewayController extends Controller
             'credentials_configured' => ! empty($gateway->credentials),
             'server_key_configured' => $gateway->provider === 'midtrans'
                 && $this->hasServerKey($gateway->credentials ?? []),
+            'client_key_configured' => $gateway->provider === 'midtrans'
+                && $this->hasClientKey($gateway->credentials ?? []),
             'connection_status' => $gateway->connection_status,
             'last_tested_at' => $gateway->last_tested_at,
             'created_at' => $gateway->created_at,

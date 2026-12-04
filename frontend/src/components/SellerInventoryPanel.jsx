@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { LoaderCircle, Package, Pencil, Plus, RefreshCw, Trash2, Upload } from 'lucide-react'
+import { LoaderCircle, Package, Pencil, Plus, Printer, RefreshCw, Trash2, Upload } from 'lucide-react'
 import api from '../lib/api'
 import './SellerInventoryPanel.css'
 
@@ -42,6 +42,8 @@ export default function SellerInventoryPanel({ shop }) {
   const [categories, setCategories] = useState([])
   const [listings, setListings] = useState([])
   const [orders, setOrders] = useState([])
+  const [shipmentDrafts, setShipmentDrafts] = useState({})
+  const [printingOrderId, setPrintingOrderId] = useState(null)
   const [serviceDpValues, setServiceDpValues] = useState({})
   const [deliverableFiles, setDeliverableFiles] = useState({})
   const [uploadingServiceOrderId, setUploadingServiceOrderId] = useState(null)
@@ -118,6 +120,24 @@ export default function SellerInventoryPanel({ shop }) {
       setLoading(false)
     })
   }, [shop?.status])
+
+  useEffect(() => {
+    if (!printingOrderId) return undefined
+
+    const finishPrinting = () => {
+      document.body.classList.remove('seller-printing')
+      setPrintingOrderId(null)
+    }
+
+    document.body.classList.add('seller-printing')
+    window.addEventListener('afterprint', finishPrinting)
+    window.print()
+
+    return () => {
+      window.removeEventListener('afterprint', finishPrinting)
+      document.body.classList.remove('seller-printing')
+    }
+  }, [printingOrderId])
 
   const updateForm = (event) => {
     const { name, value, files } = event.target
@@ -362,17 +382,30 @@ export default function SellerInventoryPanel({ shop }) {
     }
   }
 
-  const updateOrderStatus = async (order, status) => {
+  const updateOrderStatus = async (order, status, extra = {}) => {
     setError('')
     setNotice('')
     try {
-      await api.put(`/seller/orders/${order.id}/status`, { status })
+      await api.put(`/seller/orders/${order.id}/status`, { status, ...extra })
       setNotice('Status pesanan berhasil diperbarui.')
       await loadData()
     } catch (err) {
       setError(err.response?.data?.message || 'Status pesanan gagal diperbarui.')
     }
   }
+
+  const shipOrder = (order) => {
+    const draft = shipmentDrafts[order.id] || {}
+    const carrier = draft.carrier?.trim() || order.shipping_details?.carrier || ''
+    const trackingNumber = draft.tracking_number?.trim() || ''
+    if (!carrier || !trackingNumber) {
+      setError('Pilih kurir dan masukkan nomor resi sebelum mengirim pesanan.')
+      return
+    }
+    updateOrderStatus(order, 'shipped', { carrier, tracking_number: trackingNumber })
+  }
+
+  const printReceipt = (order) => setPrintingOrderId(order.id)
 
   if (shop?.status !== 'active') {
     return (
@@ -993,20 +1026,84 @@ export default function SellerInventoryPanel({ shop }) {
                   })}
               </div>
               <span className={`listing-status ${order.status}`}>{order.status}</span>
-              {order.status === 'pending' && ['paid', 'partially_paid'].includes(order.order?.payment_status) && (
+              <button type="button" onClick={() => printReceipt(order)}>
+                <Printer size={14} /> Cetak struk
+              </button>
+              {order.status === 'pending' && (
+                ['paid', 'partially_paid'].includes(order.order?.payment_status)
+                || order.order?.payments?.some((payment) => payment.provider === 'cod')
+              ) && (
                 <button type="button" onClick={() => updateOrderStatus(order, 'processing')}>Proses pesanan</button>
               )}
-              {order.status === 'pending' && !['paid', 'partially_paid'].includes(order.order?.payment_status) && (
-                <small>Menunggu pembayaran customer sebelum pesanan dapat diproses.</small>
+              {order.status === 'pending'
+                && !['paid', 'partially_paid'].includes(order.order?.payment_status)
+                && !order.order?.payments?.some((payment) => payment.provider === 'cod') && (
+                  <small>Menunggu pembayaran customer sebelum pesanan dapat diproses.</small>
               )}
               {order.status === 'processing' && (
                 order.items?.some((item) => item.listing_type === 'product')
-                  ? <button type="button" onClick={() => updateOrderStatus(order, 'shipped')}>Kirim pesanan</button>
+                  ? (
+                    <form
+                      className="seller-shipment-form"
+                      onSubmit={(event) => {
+                        event.preventDefault()
+                        shipOrder(order)
+                      }}
+                    >
+                      <label>
+                        Kurir
+                        <input
+                          type="text"
+                          required
+                          maxLength={100}
+                          value={shipmentDrafts[order.id]?.carrier ?? order.shipping_details?.carrier ?? ''}
+                          onChange={(event) => setShipmentDrafts((current) => ({
+                            ...current,
+                            [order.id]: { ...current[order.id], carrier: event.target.value },
+                          }))}
+                          placeholder="Nama kurir"
+                        />
+                      </label>
+                      <label>
+                        Nomor resi
+                        <input
+                          type="text"
+                          required
+                          maxLength={100}
+                          value={shipmentDrafts[order.id]?.tracking_number || ''}
+                          onChange={(event) => setShipmentDrafts((current) => ({
+                            ...current,
+                            [order.id]: { ...current[order.id], tracking_number: event.target.value },
+                          }))}
+                          placeholder="Masukkan nomor resi"
+                        />
+                      </label>
+                      <button type="submit">Simpan resi & kirim pesanan</button>
+                    </form>
+                  )
                   : <small>Unggah hasil layanan untuk menunggu pelunasan customer.</small>
               )}
               {order.status === 'shipped' && order.items?.some((item) => item.listing_type === 'product') && (
                 <button type="button" onClick={() => updateOrderStatus(order, 'completed')}>Selesaikan</button>
               )}
+              <div className={`seller-print-receipt ${printingOrderId === order.id ? 'is-target' : ''}`}>
+                <h1>Struk Pesanan SiTOKO</h1>
+                <p>Nomor pesanan: {order.seller_order_number}</p>
+                <p>Pembeli: {order.order?.recipient_name || order.order?.user?.name || 'Pembeli'}</p>
+                <p>Telepon: {order.order?.recipient_phone || '-'}</p>
+                <p>Alamat: {order.order?.shipping_address || '-'}</p>
+                <hr />
+                {(order.items || []).map((item) => (
+                  <p key={`receipt-${item.id}`}>
+                    {item.listing_title} × {item.quantity} · Rp{Number(item.subtotal || 0).toLocaleString('id-ID')}
+                  </p>
+                ))}
+                <hr />
+                <strong>Total: Rp{Number(order.total_amount || 0).toLocaleString('id-ID')}</strong>
+                <p>Status pembayaran: {order.order?.payment_status === 'paid' ? 'Lunas' : order.order?.payments?.some((payment) => payment.provider === 'cod') ? 'COD' : 'Menunggu pembayaran'}</p>
+                <p>Kurir: {order.shipments?.[0]?.carrier || order.shipping_details?.carrier || '-'}</p>
+                <p>Nomor resi: {order.shipments?.[0]?.tracking_number || '-'}</p>
+              </div>
             </article>
           ))
         )}

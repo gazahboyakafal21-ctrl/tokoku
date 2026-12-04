@@ -41,6 +41,11 @@ function CartPage() {
   const [selectedAddress, setSelectedAddress] = useState('')
   const [showAddressForm, setShowAddressForm] = useState(false)
   const [checkingOut, setCheckingOut] = useState(false)
+  const [paymentMethodsLoading, setPaymentMethodsLoading] = useState(
+    Boolean(sessionStorage.getItem('tokoku_token'))
+  )
+  const [availablePaymentMethods, setAvailablePaymentMethods] = useState(['cod'])
+  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState('')
   const [voucherCode, setVoucherCode] = useState('')
   const [myVouchers, setMyVouchers] = useState([])
   const [claimingVoucher, setClaimingVoucher] = useState(false)
@@ -314,6 +319,11 @@ function CartPage() {
       return
     }
 
+    if (!checkoutPaymentMethod || paymentMethodsLoading) {
+      showToast('Metode pembayaran belum tersedia. Periksa konfigurasi pembayaran atau hubungi admin.', 'info')
+      return
+    }
+
     if (checkoutProductSubtotal > 0 && shippingQuote?.requires_shipping !== false) {
       if (shippingLoading || !shippingQuote) {
         showToast('Tarif pengiriman belum selesai dimuat.', 'info')
@@ -344,6 +354,7 @@ function CartPage() {
     const checkoutPayload = {
       address_id: Number(selectedAddress),
       notes: '',
+      payment_method: checkoutPaymentMethod,
     }
 
     if (checkoutProductSubtotal > 0 && shippingQuote?.requires_shipping) {
@@ -468,6 +479,43 @@ function CartPage() {
     0
   )
   const checkoutSubtotal = checkoutProductSubtotal + checkoutServiceSubtotal
+  const checkoutPaymentMethod = checkoutServiceSubtotal > 0 && selectedPaymentMethod === 'cod'
+    ? availablePaymentMethods.find((method) => method !== 'cod') || ''
+    : selectedPaymentMethod
+
+  useEffect(() => {
+    if (!sessionStorage.getItem('tokoku_token')) return undefined
+
+    let active = true
+    api.get('/payment/manual-transfer/instructions')
+      .then(({ data }) => {
+        if (!active) return
+        const methods = (data.available_payment_methods || ['cod'])
+          .filter((method) => method !== 'cod' || checkoutServiceSubtotal === 0)
+        setAvailablePaymentMethods(methods)
+        setSelectedPaymentMethod(
+          methods.includes('midtrans')
+            ? 'midtrans'
+            : methods.includes('manual_transfer')
+              ? 'manual_transfer'
+              : methods[0] || ''
+        )
+      })
+      .catch((error) => {
+        console.error('Metode pembayaran:', error)
+        if (active) {
+          setAvailablePaymentMethods(checkoutServiceSubtotal === 0 ? ['cod'] : [])
+          setSelectedPaymentMethod(checkoutServiceSubtotal === 0 ? 'cod' : '')
+        }
+      })
+      .finally(() => {
+        if (active) setPaymentMethodsLoading(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [checkoutServiceSubtotal])
   const checkoutServiceDpAmount = checkoutItems.reduce(
     (total, item) => item.type === 'service'
       ? total + Math.round(
@@ -927,10 +975,51 @@ function CartPage() {
               <div className="cart-feature-icon payment"><ShieldCheck size={20} /></div>
               <div className="cart-payment-copy">
                 <span className="cart-section-eyebrow">PEMBAYARAN AMAN</span>
-                <h2>Selesaikan pembayaran di SiTOKO</h2>
-                <p>Transfer melalui rekening resmi SiTOKO dan unggah bukti pembayaran. QRIS, e-wallet, kartu, dan metode otomatis lainnya segera hadir.</p>
+                <h2>Pilih metode pembayaran</h2>
+                <p>Metode pembayaran pesanan ini akan diproses sesuai pilihanmu.</p>
+                <div className="cart-payment-options">
+                  {availablePaymentMethods.includes('midtrans') && (
+                    <label>
+                      <input
+                        type="radio"
+                        name="checkout-payment-method"
+                        value="midtrans"
+                        checked={checkoutPaymentMethod === 'midtrans'}
+                        onChange={(event) => setSelectedPaymentMethod(event.target.value)}
+                      />
+                      <span><strong>Midtrans</strong><small>Bayar aman di popup SiTOKO</small></span>
+                    </label>
+                  )}
+                  {availablePaymentMethods.includes('manual_transfer') && (
+                    <label>
+                      <input
+                        type="radio"
+                        name="checkout-payment-method"
+                        value="manual_transfer"
+                        checked={checkoutPaymentMethod === 'manual_transfer'}
+                        onChange={(event) => setSelectedPaymentMethod(event.target.value)}
+                      />
+                      <span><strong>Transfer manual</strong><small>Unggah bukti transfer untuk diverifikasi</small></span>
+                    </label>
+                  )}
+                  {availablePaymentMethods.includes('cod') && checkoutServiceSubtotal === 0 && (
+                    <label>
+                      <input
+                        type="radio"
+                        name="checkout-payment-method"
+                        value="cod"
+                        checked={checkoutPaymentMethod === 'cod'}
+                        onChange={(event) => setSelectedPaymentMethod(event.target.value)}
+                      />
+                      <span><strong>COD</strong><small>Bayar saat barang diterima kurir</small></span>
+                    </label>
+                  )}
+                  {!paymentMethodsLoading && availablePaymentMethods.length === 0 && (
+                    <small>Belum ada metode pembayaran yang tersedia untuk pesanan ini.</small>
+                  )}
+                </div>
               </div>
-              <div className="cart-payment-mark"><CreditCard size={18} /><span>TRANSFER</span></div>
+              <div className="cart-payment-mark"><CreditCard size={18} /><span>PEMBAYARAN</span></div>
               </section>
             </div>
 
@@ -1150,6 +1239,8 @@ function CartPage() {
                 onClick={handleCheckout}
                 disabled={
                   checkingOut ||
+                  paymentMethodsLoading ||
+                  !checkoutPaymentMethod ||
                   (checkoutProductSubtotal > 0 &&
                     (shippingLoading || !allShippingGroupsSelected))
                 }

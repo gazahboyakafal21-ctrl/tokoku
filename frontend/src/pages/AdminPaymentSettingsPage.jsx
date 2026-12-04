@@ -11,7 +11,10 @@ const emptyForm = {
   provider: '',
   display_name: '',
   environment: 'sandbox',
-  credentials: [{ key: '', value: '' }],
+  credentials: [
+    { key: 'server_key', value: '' },
+    { key: 'client_key', value: '' },
+  ],
   payment_methods: [],
 }
 
@@ -96,10 +99,12 @@ export default function AdminPaymentSettingsPage() {
       display_name: gateway.display_name,
       environment: gateway.environment,
       payment_methods: gateway.payment_methods || [],
-      credentials: [{
-        key: gateway.provider === 'midtrans' ? 'server_key' : '',
-        value: '',
-      }],
+      credentials: gateway.provider === 'midtrans'
+        ? [
+          { key: 'server_key', value: '' },
+          { key: 'client_key', value: '' },
+        ]
+        : [{ key: '', value: '' }],
     })
     setShowForm(true)
     setNotice('')
@@ -120,13 +125,12 @@ export default function AdminPaymentSettingsPage() {
     setForm(current => ({
       ...current,
       provider: value,
-      credentials: current.credentials.map((credential, index) => {
-        if (index !== 0) return credential
-        if (isMidtrans) return { ...credential, key: 'server_key' }
-        return credential.key === 'server_key'
-          ? { ...credential, key: '' }
-          : credential
-      }),
+      credentials: isMidtrans
+        ? [
+          { key: 'server_key', value: '' },
+          { key: 'client_key', value: '' },
+        ]
+        : [{ key: '', value: '' }],
     }))
   }
 
@@ -155,8 +159,12 @@ export default function AdminPaymentSettingsPage() {
         .map(item => [item.key, item.value])
     )
 
-    if (isMidtrans && !credentials.server_key && (!editing || !editing.server_key_configured)) {
-      setError('Isi nilai Server Key Midtrans pada baris kredensial pertama.')
+    if (isMidtrans && (!credentials.server_key || !credentials.client_key) && (
+      !editing
+      || (!editing.server_key_configured && !credentials.server_key)
+      || (!editing.client_key_configured && !credentials.client_key)
+    )) {
+      setError('Isi Server Key dan Client Key Midtrans agar pembayaran dapat dilakukan di halaman SiTOKO.')
       return
     }
 
@@ -172,8 +180,8 @@ export default function AdminPaymentSettingsPage() {
 
       if (editing) {
         await api.put(`/admin/payment-gateways/${editing.id}`, payload)
-        setNotice(credentials.server_key
-          ? 'Konfigurasi gateway berhasil diperbarui. Jika Server Key berubah, aktifkan kembali gateway setelah diperbarui.'
+        setNotice(credentials.server_key || credentials.client_key
+          ? 'Konfigurasi gateway berhasil diperbarui. Aktifkan kembali gateway setelah kredensial diubah.'
           : 'Konfigurasi gateway berhasil diperbarui.')
       } else {
         await api.post('/admin/payment-gateways', {
@@ -397,13 +405,12 @@ export default function AdminPaymentSettingsPage() {
               </div>
               {isMidtrans && (
                 <div className="payment-instructions">
-                  <strong>Langkah Server Key Midtrans</strong>
+                  <strong>Langkah konfigurasi Midtrans Snap</strong>
                   <ol>
                     <li>Pilih Sandbox di atas untuk key uji coba.</li>
-                    <li>Gunakan Server Key baru dari dashboard Midtrans setelah rotasi; jangan gunakan Client Key.</li>
-                    <li>Isi nama/label key sesuai yang tertera di dashboard penyedia pembayaran. SiTOKO - Serba Ada tetap menyimpannya sebagai <code>server_key</code>.</li>
-                    <li>Tempel nilai Server Key yang sebenarnya pada kolom rahasia di sebelahnya.</li>
-                    <li>Simpan. Jika key berubah, aktifkan kembali gateway dari kartu Midtrans.</li>
+                    <li>Masukkan Server Key dan Client Key dari lingkungan yang sama pada dashboard Midtrans.</li>
+                    <li>Server Key dipakai backend untuk membuat transaksi; Client Key memuat popup Snap di halaman SiTOKO.</li>
+                    <li>Simpan. Jika salah satu key berubah, aktifkan kembali gateway dari kartu Midtrans.</li>
                   </ol>
                 </div>
               )}
@@ -413,21 +420,25 @@ export default function AdminPaymentSettingsPage() {
               {form.credentials.map((credential, index) => (
                 <div className="payment-credential-row" key={index}>
                   <input
-                    aria-label={isMidtrans && index === 0 ? 'Nama atau label key Midtrans' : 'Nama field kredensial'}
-                    placeholder={isMidtrans && index === 0 ? 'Contoh: Server Key' : 'Nama field kredensial'}
+                    aria-label={isMidtrans ? `Nama field kredensial Midtrans ${index + 1}` : 'Nama field kredensial'}
+                    placeholder={isMidtrans && index === 0 ? 'server_key' : isMidtrans && index === 1 ? 'client_key' : 'Nama field kredensial'}
                     value={credential.key}
                     onChange={event => updateCredential(index, 'key', event.target.value)}
                   />
                   <div className="payment-secret-input">
                     <input
-                      aria-label={isMidtrans && index === 0 ? 'Nilai Server Key Midtrans' : 'Nilai kredensial'}
+                      aria-label={isMidtrans && index === 0 ? 'Nilai Server Key Midtrans' : isMidtrans && index === 1 ? 'Nilai Client Key Midtrans' : 'Nilai kredensial'}
                       type={visibleSecrets[index] ? 'text' : 'password'}
                       autoComplete="new-password"
                       placeholder={isMidtrans && index === 0
                         ? 'Tempel Server Key dari dashboard Midtrans'
-                        : 'Tempel nilai kredensial'}
+                        : isMidtrans && index === 1
+                          ? 'Tempel Client Key dari dashboard Midtrans'
+                          : 'Tempel nilai kredensial'}
                       value={credential.value}
-                      required={isMidtrans && index === 0 && (!editing || !editing.server_key_configured)}
+                      required={isMidtrans && (!editing
+                        || (index === 0 && !editing.server_key_configured)
+                        || (index === 1 && !editing.client_key_configured))}
                       onChange={event => updateCredential(index, 'value', event.target.value)}
                     />
                     <button

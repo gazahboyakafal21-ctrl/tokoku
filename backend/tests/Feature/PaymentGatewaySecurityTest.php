@@ -69,7 +69,7 @@ class PaymentGatewaySecurityTest extends TestCase
         $this->assertFalse($gateway->fresh()->is_active);
     }
 
-    public function test_midtrans_requires_the_server_key_field_to_be_configured(): void
+    public function test_midtrans_requires_both_snap_keys_to_be_configured(): void
     {
         $admin = $this->admin();
 
@@ -80,7 +80,7 @@ class PaymentGatewaySecurityTest extends TestCase
                 'credentials' => ['secret_key' => 'test-secret'],
             ])
             ->assertUnprocessable()
-            ->assertJsonPath('message', 'Midtrans memerlukan kredensial dengan nama field server_key.');
+            ->assertJsonPath('message', 'Midtrans memerlukan field server_key dan client_key.');
 
         $gateway = PaymentGatewayConfig::create([
             'provider' => 'midtrans',
@@ -97,7 +97,7 @@ class PaymentGatewaySecurityTest extends TestCase
             ->assertUnprocessable()
             ->assertJsonPath(
                 'message',
-                'Midtrans tidak dapat diaktifkan sebelum Server Key disimpan pada field server_key.'
+                'Midtrans tidak dapat diaktifkan sebelum Server Key dan Client Key disimpan.'
             );
 
         $this->assertFalse($gateway->fresh()->is_active);
@@ -111,13 +111,17 @@ class PaymentGatewaySecurityTest extends TestCase
             'provider' => 'midtrans',
             'display_name' => 'Midtrans',
             'environment' => 'sandbox',
-            'credentials' => ['server_key' => 'test-server-key'],
+            'credentials' => [
+                'server_key' => 'test-server-key',
+                'client_key' => 'test-client-key',
+            ],
             'is_active' => false,
         ]);
 
         $this->getJson('/api/admin/payment-gateways')
             ->assertOk()
             ->assertJsonPath('gateways.0.server_key_configured', true)
+            ->assertJsonPath('gateways.0.client_key_configured', true)
             ->assertJsonMissing(['server_key' => 'test-server-key']);
     }
 
