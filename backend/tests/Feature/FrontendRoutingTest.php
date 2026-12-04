@@ -22,4 +22,17 @@ class FrontendRoutingTest extends TestCase
     {
         $this->getJson('/api/user')->assertUnauthorized();
     }
+
+    public function test_legacy_root_asset_urls_serve_the_production_javascript_bundle(): void
+    {
+        $index = file_get_contents(public_path('marketplace/index.html'));
+        preg_match('/src="\/marketplace\/assets\/(index-[^"]+\.js)"/', $index, $matches);
+
+        $this->assertNotEmpty($matches[1] ?? null);
+
+        $this->get('/assets/'.$matches[1])
+            ->assertOk()
+            ->assertHeader('content-type', 'application/javascript')
+            ->assertHeader('cache-control', 'immutable, max-age=31536000, public');
+    }
 }
