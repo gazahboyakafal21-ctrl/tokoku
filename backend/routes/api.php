@@ -143,7 +143,7 @@ Route::middleware(['auth:sanctum', 'account.active'])->group(function () {
         ->whereNumber('conversationId')
         ->middleware('throttle:30,1');
     Route::get('/seller/shop', [ShopController::class, 'show']);
-    Route::post('/seller/shop/heartbeat', [SellerDashboardController::class, 'heartbeat'])->middleware('throttle:2,1');
+    Route::post('/seller/shop/heartbeat', [SellerDashboardController::class, 'heartbeat'])->middleware('throttle:30,1');
     Route::get('/seller/insights', [SellerDashboardController::class, 'insights']);
     Route::get('/seller/payouts', [SellerDashboardController::class, 'payouts']);
     Route::post('/seller/payouts', [SellerDashboardController::class, 'requestPayout'])->middleware('throttle:5,1');

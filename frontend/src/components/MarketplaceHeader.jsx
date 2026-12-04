@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { useCart } from './CartContext.js'
 import api from '../lib/api'
+import { sendSellerHeartbeat } from '../lib/sellerHeartbeat'
 import { useFeedback } from './FeedbackContext.js'
 import '../App.css'
 
@@ -68,7 +69,7 @@ export default function MarketplaceHeader() {
   useEffect(() => {
     const sendHeartbeat = () => {
       if (!sessionStorage.getItem('tokoku_token') || document.visibilityState !== 'visible') return
-      api.post('/seller/shop/heartbeat').catch(() => {})
+      sendSellerHeartbeat()?.catch(() => {})
     }
 
     sendHeartbeat()

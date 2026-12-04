@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react'
 import api from '../lib/api'
+import { sendSellerHeartbeat } from '../lib/sellerHeartbeat'
 import SellerInventoryPanel from '../components/SellerInventoryPanel.jsx'
 import './SellerPages.css'
 
@@ -125,7 +126,7 @@ function SellerDashboardPage() {
 
     const sendHeartbeat = () => {
       if (document.visibilityState !== 'visible') return
-      api.post('/seller/shop/heartbeat').catch(() => {})
+      sendSellerHeartbeat()?.catch(() => {})
     }
 
     sendHeartbeat()

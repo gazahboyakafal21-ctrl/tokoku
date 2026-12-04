@@ -96,6 +96,16 @@ class SellerDashboardTest extends TestCase
             ->assertOk()
             ->assertJsonPath('online', true);
 
+        $this->actingAs($owner, 'sanctum')
+            ->postJson('/api/seller/shop/heartbeat')
+            ->assertOk()
+            ->assertJsonPath('online', true);
+
+        $this->actingAs($owner, 'sanctum')
+            ->postJson('/api/seller/shop/heartbeat')
+            ->assertOk()
+            ->assertJsonPath('online', true);
+
         $this->assertNotNull($shop->fresh()->owner_last_seen_at);
 
         $publicResponse = $this->getJson('/api/catalog/shops')
