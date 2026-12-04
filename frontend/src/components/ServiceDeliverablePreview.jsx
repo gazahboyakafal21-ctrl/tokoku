@@ -48,7 +48,7 @@ export default function ServiceDeliverablePreview({ deliverable, onClose }) {
           </div>
           <button type="button" onClick={onClose} aria-label="Tutup pratinjau"><X size={19} /></button>
         </header>
-        <p>Pratinjau hasil kerja. Unduhan tetap terkunci sampai pelunasan dikonfirmasi.</p>
+        <p>Pratinjau ini ber-watermark SiTOKO. File asli tetap terkunci sampai pelunasan dikonfirmasi.</p>
         <div
           className="deliverable-preview-content"
           onContextMenu={(event) => event.preventDefault()}

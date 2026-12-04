@@ -45,6 +45,7 @@ export default function SellerInventoryPanel({ shop }) {
   const [serviceDpValues, setServiceDpValues] = useState({})
   const [deliverableFiles, setDeliverableFiles] = useState({})
   const [uploadingServiceOrderId, setUploadingServiceOrderId] = useState(null)
+  const [uploadProgress, setUploadProgress] = useState(0)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [showForm, setShowForm] = useState(false)
@@ -316,6 +317,7 @@ export default function SellerInventoryPanel({ shop }) {
     }
 
     setUploadingServiceOrderId(serviceOrder.id)
+    setUploadProgress(0)
     setError('')
     setNotice('')
     try {
@@ -324,15 +326,28 @@ export default function SellerInventoryPanel({ shop }) {
       const { data } = await api.post(
         `/seller/service-orders/${serviceOrder.id}/deliverables`,
         payload,
-        { headers: { 'Content-Type': 'multipart/form-data' } },
+        {
+          headers: { 'Content-Type': 'multipart/form-data' },
+          timeout: 300000,
+          onUploadProgress: (event) => {
+            if (event.total) {
+              setUploadProgress(Math.round((event.loaded / event.total) * 100))
+            }
+          },
+        },
       )
       setNotice(data.message || 'File hasil layanan berhasil diunggah.')
       setDeliverableFiles((current) => ({ ...current, [serviceOrder.id]: null }))
       await loadData()
     } catch (err) {
-      setError(err.response?.data?.message || 'File hasil layanan gagal diunggah.')
+      setError(err.response?.status === 413
+        ? 'Server hosting menolak ukuran file ini. Batas aplikasi adalah 50 MB; periksa batas unggahan PHP atau proxy hosting.'
+        : err.code === 'ECONNABORTED'
+          ? 'Unggahan memerlukan waktu terlalu lama. Periksa koneksi lalu coba kembali.'
+          : err.response?.data?.message || 'File hasil layanan gagal diunggah.')
     } finally {
       setUploadingServiceOrderId(null)
+      setUploadProgress(0)
     }
   }
 
@@ -937,10 +952,22 @@ export default function SellerInventoryPanel({ shop }) {
                                 type="file"
                                 accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.txt,.rtf,.odt,.ods,.odp,.csv,.jpg,.jpeg,.png,.webp"
                                 aria-label={`Pilih file hasil ${item.listing_title}`}
-                                onChange={(event) => setDeliverableFiles((current) => ({
-                                  ...current,
-                                  [serviceOrder.id]: event.target.files?.[0] || null,
-                                }))}
+                                onChange={(event) => {
+                                  const file = event.target.files?.[0] || null
+                                  if (file && file.size > 50 * 1024 * 1024) {
+                                    setError('Ukuran file hasil maksimal 50 MB.')
+                                    setDeliverableFiles((current) => ({
+                                      ...current,
+                                      [serviceOrder.id]: null,
+                                    }))
+                                    return
+                                  }
+                                  setError('')
+                                  setDeliverableFiles((current) => ({
+                                    ...current,
+                                    [serviceOrder.id]: file,
+                                  }))
+                                }}
                               />
                             </label>
                             <button
@@ -950,7 +977,7 @@ export default function SellerInventoryPanel({ shop }) {
                             >
                               <Upload size={14} />
                               {uploadingServiceOrderId === serviceOrder.id
-                                ? 'Mengunggah...'
+                                ? `Mengunggah ${uploadProgress}%...`
                                 : serviceOrder.deliverables?.length ? 'Unggah revisi hasil' : 'Unggah hasil layanan'}
                             </button>
                           </div>

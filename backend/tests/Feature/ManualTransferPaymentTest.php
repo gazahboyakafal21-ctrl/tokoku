@@ -18,6 +18,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use setasign\Fpdi\Tfpdf\Fpdi;
 use Tests\TestCase;
 
 class ManualTransferPaymentTest extends TestCase
@@ -108,6 +109,28 @@ class ManualTransferPaymentTest extends TestCase
                     'application/pdf'
                 ),
             ]);
+    }
+
+    private function pdfFile(string $filename): UploadedFile
+    {
+        $pdf = new Fpdi;
+        $pdf->AddPage();
+        $pdf->SetFont('Helvetica', '', 12);
+        $pdf->Text(10, 20, 'Original test deliverable');
+
+        return UploadedFile::fake()->createWithContent($filename, $pdf->Output('S'));
+    }
+
+    private function pngFile(string $filename): UploadedFile
+    {
+        $chunk = static fn (string $type, string $data): string => pack('N', strlen($data))
+            .$type.$data.pack('N', crc32($type.$data));
+        $image = "\x89PNG\r\n\x1a\n"
+            .$chunk('IHDR', pack('NNC5', 1, 1, 8, 2, 0, 0, 0))
+            .$chunk('IDAT', gzcompress("\x00\xff\x00\x00"))
+            .$chunk('IEND', '');
+
+        return UploadedFile::fake()->createWithContent($filename, $image);
     }
 
     private function pendingServiceTransfer(
@@ -358,11 +381,14 @@ class ManualTransferPaymentTest extends TestCase
 
         $deliverableResponse = $this->actingAs($seller, 'sanctum')
             ->post('/api/seller/service-orders/'.$serviceOrder->id.'/deliverables', [
-                'file' => UploadedFile::fake()->create('hasil-desain.pdf', 20, 'application/pdf'),
+                'file' => $this->pdfFile('hasil-desain.pdf'),
             ])
             ->assertCreated()
             ->assertJsonPath('deliverable.status', 'uploaded');
         $deliverableId = $deliverableResponse->json('deliverable.id');
+        $deliverable = $serviceOrder->deliverables()->findOrFail($deliverableId);
+        $this->assertNotSame($deliverable->file_path, $deliverable->preview_path);
+        Storage::disk('local')->assertExists($deliverable->preview_path);
 
         $this->actingAs($buyer, 'sanctum')
             ->get("/api/service-deliverables/{$deliverableId}/download")
@@ -371,6 +397,30 @@ class ManualTransferPaymentTest extends TestCase
             ->get("/api/service-deliverables/{$deliverableId}/preview")
             ->assertOk()
             ->assertHeader('Content-Type', 'application/pdf');
+
+        $deliverable->update(['preview_path' => null]);
+        $this->actingAs($buyer, 'sanctum')
+            ->get("/api/service-deliverables/{$deliverableId}/preview")
+            ->assertNotFound();
+        $deliverable->update(['preview_path' => $deliverableResponse->json('deliverable.preview_path')]);
+
+        $imageUpload = $this->actingAs($seller, 'sanctum')
+            ->post('/api/seller/service-orders/'.$serviceOrder->id.'/deliverables', [
+                'file' => $this->pngFile('hasil-pratinjau.png'),
+            ])
+            ->assertCreated();
+        $imageDeliverableId = $imageUpload->json('deliverable.id');
+        $this->actingAs($buyer, 'sanctum')
+            ->get("/api/service-deliverables/{$imageDeliverableId}/preview")
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf');
+
+        $largeUpload = $this->actingAs($seller, 'sanctum')
+            ->post('/api/seller/service-orders/'.$serviceOrder->id.'/deliverables', [
+                'file' => UploadedFile::fake()->create('hasil-besar.txt', 11 * 1024, 'text/plain'),
+            ])
+            ->assertCreated();
+        $this->assertSame(11 * 1024 * 1024, $largeUpload->json('deliverable.file_size'));
 
         PlatformSetting::query()->create([
             'setting_key' => 'manual_transfer_account',
@@ -447,7 +497,7 @@ class ManualTransferPaymentTest extends TestCase
 
         $this->actingAs($seller, 'sanctum')
             ->post('/api/seller/service-orders/'.$serviceOrder->id.'/deliverables', [
-                'file' => UploadedFile::fake()->create('hasil-final.pdf', 20, 'application/pdf'),
+                'file' => $this->pdfFile('hasil-final.pdf'),
             ])
             ->assertCreated();
 

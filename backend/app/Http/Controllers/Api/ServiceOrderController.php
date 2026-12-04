@@ -11,20 +11,28 @@ use App\Models\ServiceMilestone;
 use App\Models\ServiceOrder;
 use App\Models\ServiceOrderStatusHistory;
 use App\Services\MidtransService;
+use App\Services\ServiceDeliverablePreviewGenerationException;
+use App\Services\ServiceDeliverablePreviewGenerator;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use League\Flysystem\FilesystemException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ServiceOrderController extends Controller
 {
-    public function uploadDeliverable(Request $request, int $serviceOrderId): JsonResponse
-    {
+    public function uploadDeliverable(
+        Request $request,
+        ServiceDeliverablePreviewGenerator $previewGenerator,
+        int $serviceOrderId
+    ): JsonResponse {
         $validated = $request->validate([
             'file' => ['required', 'file', 'mimes:pdf,doc,docx,xls,xlsx,ppt,pptx,zip,txt,rtf,odt,ods,odp,csv,jpg,jpeg,png,webp', 'max:51200'],
+        ], [
+            'file.max' => 'Ukuran file hasil maksimal 50 MB.',
         ]);
         $shop = $request->user()->shop;
         abort_unless($shop?->isAvailable(), 403, 'Toko tidak aktif atau sedang ditangguhkan.');
@@ -36,9 +44,63 @@ class ServiceOrderController extends Controller
             ->firstOrFail();
         $file = $validated['file'];
         $path = $file->store('service-deliverables/'.$serviceOrder->id, 'local');
+        $previewPath = null;
+        if (in_array($file->getMimeType(), ['application/pdf', 'image/jpeg', 'image/png'], true)) {
+            $previewPath = 'service-deliverables/'.$serviceOrder->id.'/previews/'.Str::uuid().'.pdf';
+            $temporaryPreview = tempnam(sys_get_temp_dir(), 'sitoko-preview-');
+
+            if ($temporaryPreview === false) {
+                Storage::disk('local')->delete($path);
+
+                return response()->json([
+                    'message' => 'Server tidak dapat menyiapkan pratinjau. Silakan coba kembali.',
+                ], 503);
+            }
+
+            try {
+                $previewGenerator->generate(
+                    Storage::disk('local')->path($path),
+                    $file->getMimeType(),
+                    $temporaryPreview,
+                );
+                $previewStream = fopen($temporaryPreview, 'rb');
+                if ($previewStream === false) {
+                    throw new ServiceDeliverablePreviewGenerationException(
+                        'Server gagal menyimpan file pratinjau. Silakan coba kembali.',
+                    );
+                }
+                if (! Storage::disk('local')->put($previewPath, $previewStream)) {
+                    throw new ServiceDeliverablePreviewGenerationException(
+                        'Server gagal menyimpan file pratinjau. Silakan coba kembali.',
+                    );
+                }
+                fclose($previewStream);
+            } catch (ServiceDeliverablePreviewGenerationException $exception) {
+                report($exception->getPrevious() ?? $exception);
+                Storage::disk('local')->delete($path);
+                Storage::disk('local')->delete($previewPath);
+
+                return response()->json(['message' => $exception->getMessage()], 422);
+            } catch (FilesystemException $exception) {
+                report($exception);
+                Storage::disk('local')->delete($path);
+                Storage::disk('local')->delete($previewPath);
+
+                return response()->json([
+                    'message' => 'Server gagal menyimpan file pratinjau. Silakan coba kembali.',
+                ], 503);
+            } finally {
+                if (is_resource($previewStream ?? null)) {
+                    fclose($previewStream);
+                }
+                if (is_file($temporaryPreview)) {
+                    unlink($temporaryPreview);
+                }
+            }
+        }
 
         try {
-            $deliverable = DB::transaction(function () use ($request, $serviceOrder, $file, $path) {
+            $deliverable = DB::transaction(function () use ($request, $serviceOrder, $file, $path, $previewPath) {
                 $lockedServiceOrder = ServiceOrder::query()
                     ->lockForUpdate()
                     ->findOrFail($serviceOrder->id);
@@ -66,6 +128,8 @@ class ServiceOrderController extends Controller
                     'file_size' => $file->getSize(),
                     'checksum_sha256' => hash_file('sha256', $file->getRealPath()),
                     'version' => $version,
+                    'preview_path' => $previewPath,
+                    'preview_generated_at' => $previewPath ? now() : null,
                     'status' => 'uploaded',
                     'uploaded_at' => now(),
                 ]);
@@ -88,11 +152,14 @@ class ServiceOrderController extends Controller
             });
         } catch (\Throwable $exception) {
             Storage::disk('local')->delete($path);
+            if ($previewPath) {
+                Storage::disk('local')->delete($previewPath);
+            }
             throw $exception;
         }
 
         return response()->json([
-            'message' => 'File hasil berhasil diunggah. Customer perlu melunasi pembayaran sebelum dapat mengunduhnya.',
+            'message' => 'File hasil berhasil diunggah. Pratinjau PDF, JPG, dan PNG ber-watermark; file asli tersedia setelah pelunasan.',
             'deliverable' => $deliverable,
         ], 201);
     }
@@ -327,13 +394,17 @@ class ServiceOrderController extends Controller
         );
 
         $disk = Storage::disk($deliverable->storage_disk);
-        abort_unless($disk->exists($deliverable->file_path), 404, 'File hasil tidak ditemukan.');
+        abort_unless(
+            $deliverable->preview_path && $disk->exists($deliverable->preview_path),
+            404,
+            'Pratinjau hasil tidak tersedia.',
+        );
 
         return $disk->response(
-            $deliverable->file_path,
-            $deliverable->original_filename,
+            $deliverable->preview_path,
+            pathinfo($deliverable->original_filename, PATHINFO_FILENAME).'-preview.pdf',
             [
-                'Content-Type' => $deliverable->mime_type,
+                'Content-Type' => 'application/pdf',
                 'X-Content-Type-Options' => 'nosniff',
                 'Cache-Control' => 'private, no-store',
                 'X-Frame-Options' => 'SAMEORIGIN',
