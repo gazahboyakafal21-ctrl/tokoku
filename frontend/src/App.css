@@ -135,11 +135,14 @@
 @media (max-width: 900px) {
   .header-main { gap: 16px; }
   .header-actions { gap: 8px; }
-  .nav-inner { gap: 22px; }
+  .nav-inner { gap: 16px; flex-wrap: wrap; padding-top: 8px; padding-bottom: 8px; }
+  .sell-link { margin-left: 0; }
   .hero-grid { gap: 15px; }
   .hero-content h1 { font-size: 40px; }
   .benefit { padding: 0 10px; }
   .product-grid { grid-template-columns: repeat(2,1fr); }
+  .benefits-grid { grid-template-columns: repeat(2,1fr); gap: 16px 8px; }
+  .benefit:nth-child(2) { border-right: 0; }
 }
 @media (max-width: 640px) {
   .container { width: min(100% - 32px, 480px); }
@@ -154,6 +157,7 @@
   .nav-inner { align-items: stretch; flex-direction: column; gap: 0; padding-top: 8px; padding-bottom: 8px; }
   .nav-link,.sell-link { padding: 11px 4px; margin: 0; }
   .hero-grid { display: block; padding-top: 48px; padding-bottom: 28px; }
+  .hero-grid-simple { min-height: 0; }
   .hero-content h1 { font-size: 37px; letter-spacing: -1.7px; }
   .hero-content > p { font-size: 12px; }
   .hero-art { min-height: 330px; margin-top: 20px; }
@@ -182,6 +186,28 @@
   .seller-banner-inner { align-items: flex-start; flex-direction: column; }
   .seller-banner h2 { max-width: 100%; }
   .footer-inner { align-items: flex-start; flex-direction: column; }
+}
+
+.hero-grid-simple { min-height: 330px; grid-template-columns: minmax(0, 1fr); }
+
+@media (max-width: 420px) {
+  .container { width: calc(100% - 24px); }
+  .header-main { gap: 8px; }
+  .brand { gap: 6px; }
+  .brand-mark { width: 31px; height: 31px; }
+  .user-session { gap: 4px; }
+  .user-session-name { font-size: 0; }
+  .logout-button { padding: 8px; font-size: 0; }
+  .header-actions { gap: 4px; }
+  .hero-content h1 { font-size: 32px; }
+  .hero-buttons { align-items: stretch; flex-direction: column; }
+  .benefits-grid { grid-template-columns: 1fr 1fr; }
+  .benefit { gap: 7px; }
+  .benefit-icon { width: 32px; height: 32px; }
+  .product-grid { gap: 8px; }
+  .product-visual { height: 125px; }
+  .product-info { padding: 9px; }
+  .product-info h3 { font-size: 11px; }
 }
 
 

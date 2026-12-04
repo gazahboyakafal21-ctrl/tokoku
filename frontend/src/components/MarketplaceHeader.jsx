@@ -181,14 +181,17 @@ export default function MarketplaceHeader() {
               Layanan Edukasi
             </Link>
             <Link className="nav-link" to="/products">Kategori</Link>
-            {user && <Link className={`nav-link ${pathname === '/orders' ? 'active' : ''}`} to="/orders">Pesanan</Link>}
             {user?.role === 'member' && (
               <Link className={`nav-link ${pathname === '/messages' ? 'active' : ''}`} to="/messages">
                 <MessageCircle size={15} /> Pesan
               </Link>
             )}
+            {user?.role === 'member' && (
+              <Link className="nav-link" to="/customer-service">Bantuan</Link>
+            )}
             {user?.role === 'admin' && (
               <>
+                <Link className="nav-link" to="/customer-service">Bantuan pelanggan</Link>
                 <Link className="sell-link" to="/admin/insights"><ShieldCheck size={16} /> Insight & Payout</Link>
                 <Link className="sell-link" to="/admin/moderation"><ShieldCheck size={16} /> Moderasi</Link>
                 <Link className="sell-link" to="/admin/payments"><CreditCard size={16} /> Pembayaran</Link>

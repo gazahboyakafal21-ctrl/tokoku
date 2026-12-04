@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowDownToLine, ArrowLeft, ArrowRight, Ban, Box, CheckCircle2, Clock3, CreditCard,
-  LoaderCircle, PackageCheck, PackageOpen, RefreshCw, ShoppingBag, Truck, XCircle,
+  Eye, LoaderCircle, PackageCheck, PackageOpen, RefreshCw, ShoppingBag, Truck, XCircle,
 } from 'lucide-react'
 import api from '../lib/api'
+import ServiceDeliverablePreview from '../components/ServiceDeliverablePreview.jsx'
 import { getOrderStatus, orderStatusLabels } from '../lib/orderStatus'
 import './OrdersPage.css'
 
@@ -68,6 +69,7 @@ export default function OrdersPage() {
   const [actionMessage, setActionMessage] = useState('')
   const [cancellingOrderId, setCancellingOrderId] = useState(null)
   const [downloadingDeliverableId, setDownloadingDeliverableId] = useState(null)
+  const [previewDeliverable, setPreviewDeliverable] = useState(null)
   const [page, setPage] = useState(1)
   const [pagination, setPagination] = useState({ current_page: 1, last_page: 1, per_page: 20, total: 0 })
 
@@ -319,7 +321,17 @@ export default function OrdersPage() {
                                       : `Unduh ${deliverable.original_filename}`}
                                   </button>
                                 ) : (
-                                  <span key={deliverable.id}>File terkunci sampai pelunasan dikonfirmasi.</span>
+                                  <span className="order-service-file-actions" key={deliverable.id}>
+                                    {item.service_order.status === 'delivered' && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setPreviewDeliverable(deliverable)}
+                                      >
+                                        <Eye size={15} /> Pratinjau {deliverable.original_filename}
+                                      </button>
+                                    )}
+                                    <small>Unduhan terkunci sampai pelunasan dikonfirmasi.</small>
+                                  </span>
                                 )
                               ))}
                               {item.service_order.status === 'delivered'
@@ -430,6 +442,12 @@ export default function OrdersPage() {
           )}
         </section>
       </div>
+      {previewDeliverable && (
+        <ServiceDeliverablePreview
+          deliverable={previewDeliverable}
+          onClose={() => setPreviewDeliverable(null)}
+        />
+      )}
     </main>
   )
 }

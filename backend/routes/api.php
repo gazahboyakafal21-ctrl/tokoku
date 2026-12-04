@@ -6,29 +6,31 @@ use App\Http\Controllers\Api\Admin\AdminPayoutController;
 use App\Http\Controllers\Api\Admin\ModerationController;
 use App\Http\Controllers\Api\Admin\PaymentGatewayController;
 use App\Http\Controllers\Api\Admin\ShippingController as AdminShippingController;
-use App\Http\Controllers\Api\Admin\VoucherController as AdminVoucherController;
 use App\Http\Controllers\Api\Admin\ShopApprovalController;
 use App\Http\Controllers\Api\Admin\SuspensionAppealController as AdminSuspensionAppealController;
+use App\Http\Controllers\Api\Admin\VoucherController as AdminVoucherController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BuyerSellerMessageController;
 use App\Http\Controllers\Api\CartController;
 use App\Http\Controllers\Api\CatalogController;
+use App\Http\Controllers\Api\CustomerSupportController;
 use App\Http\Controllers\Api\LegacyAccountVerificationController;
+use App\Http\Controllers\Api\ManualTransferController;
 use App\Http\Controllers\Api\OrderController;
-use App\Http\Controllers\Api\ShippingQuoteController;
-use App\Http\Controllers\Api\VoucherController;
-use App\Http\Controllers\Api\PasswordRecoveryController;
 use App\Http\Controllers\Api\PasswordChangeController;
+use App\Http\Controllers\Api\PasswordRecoveryController;
 use App\Http\Controllers\Api\PhoneRecoveryController;
 use App\Http\Controllers\Api\ProfileController;
 use App\Http\Controllers\Api\RegionController;
 use App\Http\Controllers\Api\RegistrationController;
 use App\Http\Controllers\Api\SellerDashboardController;
 use App\Http\Controllers\Api\SellerListingController;
+use App\Http\Controllers\Api\ServiceOrderController;
+use App\Http\Controllers\Api\ShippingQuoteController;
 use App\Http\Controllers\Api\ShopController;
 use App\Http\Controllers\Api\ShopReviewController;
-use App\Http\Controllers\Api\ServiceOrderController;
 use App\Http\Controllers\Api\SuspensionAppealController;
+use App\Http\Controllers\Api\VoucherController;
 use Illuminate\Support\Facades\Route;
 
 Route::post('/register', [RegistrationController::class, 'register'])->middleware('throttle:5,1');
@@ -58,12 +60,13 @@ Route::get('/regions/districts/{regencyId}', [RegionController::class, 'district
 Route::get('/regions/villages/{districtId}', [RegionController::class, 'villages']);
 
 Route::middleware(['auth:sanctum', 'account.active'])->group(function () {
-    Route::get('/payment/manual-transfer/instructions', [\App\Http\Controllers\Api\ManualTransferController::class, 'instructions']);
-    Route::post('/orders/{orderId}/manual-transfer-proof', [\App\Http\Controllers\Api\ManualTransferController::class, 'uploadProof'])
+    Route::get('/payment/manual-transfer/instructions', [ManualTransferController::class, 'instructions']);
+    Route::post('/orders/{orderId}/manual-transfer-proof', [ManualTransferController::class, 'uploadProof'])
         ->middleware('throttle:5,1');
     Route::post('/service-orders/{serviceOrderId}/final-payment', [ServiceOrderController::class, 'createFinalPayment'])
         ->middleware('throttle:5,1');
     Route::get('/service-deliverables/{deliverableId}/download', [ServiceOrderController::class, 'downloadDeliverable']);
+    Route::get('/service-deliverables/{deliverableId}/preview', [ServiceOrderController::class, 'previewDeliverable']);
     Route::prefix('admin')->middleware('admin')->group(function () {
         Route::get('/insights', [AdminInsightController::class, 'index']);
         Route::get('/payouts', [AdminPayoutController::class, 'index']);
@@ -95,12 +98,12 @@ Route::middleware(['auth:sanctum', 'account.active'])->group(function () {
         Route::put('/vouchers/{voucherId}', [AdminVoucherController::class, 'update'])
             ->whereNumber('voucherId');
 
-        Route::get('/manual-transfers/account', [\App\Http\Controllers\Api\ManualTransferController::class, 'adminAccount']);
-        Route::put('/manual-transfers/account', [\App\Http\Controllers\Api\ManualTransferController::class, 'updateAccount']);
-        Route::get('/manual-transfers/proofs', [\App\Http\Controllers\Api\ManualTransferController::class, 'pendingProofs']);
-        Route::get('/manual-transfers/proofs/{proofId}/file', [\App\Http\Controllers\Api\ManualTransferController::class, 'proofFile']);
-        Route::post('/manual-transfers/proofs/{proofId}/approve', [\App\Http\Controllers\Api\ManualTransferController::class, 'approve']);
-        Route::post('/manual-transfers/proofs/{proofId}/reject', [\App\Http\Controllers\Api\ManualTransferController::class, 'reject']);
+        Route::get('/manual-transfers/account', [ManualTransferController::class, 'adminAccount']);
+        Route::put('/manual-transfers/account', [ManualTransferController::class, 'updateAccount']);
+        Route::get('/manual-transfers/proofs', [ManualTransferController::class, 'pendingProofs']);
+        Route::get('/manual-transfers/proofs/{proofId}/file', [ManualTransferController::class, 'proofFile']);
+        Route::post('/manual-transfers/proofs/{proofId}/approve', [ManualTransferController::class, 'approve']);
+        Route::post('/manual-transfers/proofs/{proofId}/reject', [ManualTransferController::class, 'reject']);
 
         Route::get('/shops', [ShopApprovalController::class, 'index']);
         Route::post('/shops/{shopId}/approve', [ShopApprovalController::class, 'approve']);
@@ -122,7 +125,20 @@ Route::middleware(['auth:sanctum', 'account.active'])->group(function () {
     Route::get('/messages/conversations/{conversationId}/messages', [BuyerSellerMessageController::class, 'messages'])
         ->whereNumber('conversationId')
         ->middleware('throttle:120,1');
+    Route::get('/messages/conversations/{conversationId}/messages/{messageId}/image', [BuyerSellerMessageController::class, 'image'])
+        ->whereNumber('conversationId')
+        ->whereNumber('messageId')
+        ->name('messages.image')
+        ->middleware('throttle:60,1');
     Route::post('/messages/conversations/{conversationId}/messages', [BuyerSellerMessageController::class, 'send'])
+        ->whereNumber('conversationId')
+        ->middleware('throttle:30,1');
+    Route::get('/support/conversations', [CustomerSupportController::class, 'index']);
+    Route::post('/support/conversations', [CustomerSupportController::class, 'store'])->middleware('throttle:5,1');
+    Route::get('/support/conversations/{conversationId}/messages', [CustomerSupportController::class, 'messages'])
+        ->whereNumber('conversationId')
+        ->middleware('throttle:120,1');
+    Route::post('/support/conversations/{conversationId}/messages', [CustomerSupportController::class, 'send'])
         ->whereNumber('conversationId')
         ->middleware('throttle:30,1');
     Route::get('/seller/shop', [ShopController::class, 'show']);

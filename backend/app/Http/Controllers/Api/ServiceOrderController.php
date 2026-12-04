@@ -302,4 +302,43 @@ class ServiceOrderController extends Controller
             ['Content-Type' => $deliverable->mime_type]
         );
     }
+
+    public function previewDeliverable(Request $request, int $deliverableId)
+    {
+        $deliverable = ServiceDeliverable::query()
+            ->whereKey($deliverableId)
+            ->whereHas('serviceOrder', function ($query) use ($request) {
+                $query->where('buyer_user_id', $request->user()->id)
+                    ->where('status', 'delivered')
+                    ->whereHas('milestones', fn ($milestone) => $milestone
+                        ->where('milestone_type', 'dp')
+                        ->where('payment_status', 'paid'))
+                    ->whereHas('milestones', fn ($milestone) => $milestone
+                        ->where('milestone_type', 'final')
+                        ->where('payment_status', '!=', 'paid'));
+            })
+            ->where('status', 'uploaded')
+            ->firstOrFail();
+
+        abort_unless(
+            in_array($deliverable->mime_type, ['application/pdf', 'image/jpeg', 'image/png'], true),
+            415,
+            'Pratinjau tersedia untuk PDF, JPG, JPEG, dan PNG.',
+        );
+
+        $disk = Storage::disk($deliverable->storage_disk);
+        abort_unless($disk->exists($deliverable->file_path), 404, 'File hasil tidak ditemukan.');
+
+        return $disk->response(
+            $deliverable->file_path,
+            $deliverable->original_filename,
+            [
+                'Content-Type' => $deliverable->mime_type,
+                'X-Content-Type-Options' => 'nosniff',
+                'Cache-Control' => 'private, no-store',
+                'X-Frame-Options' => 'SAMEORIGIN',
+            ],
+            'inline',
+        );
+    }
 }

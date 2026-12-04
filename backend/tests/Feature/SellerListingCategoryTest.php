@@ -121,6 +121,69 @@ class SellerListingCategoryTest extends TestCase
         ]);
     }
 
+    public function test_seller_can_edit_product_price_and_stock_including_zero_stock(): void
+    {
+        [$user] = $this->activeSeller();
+        $category = $this->category('product', 'editable-product');
+        $listingId = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/seller/listings', [
+                'title' => 'Produk untuk diedit',
+                'description' => 'Listing untuk pengujian perubahan harga dan stok.',
+                'category_id' => $category->id,
+                'type' => 'product',
+                'price' => 25000,
+                'status' => 'active',
+                'condition' => 'good',
+                'stock' => 5,
+            ])
+            ->assertCreated()
+            ->json('listing.id');
+
+        $this->actingAs($user, 'sanctum')
+            ->putJson("/api/seller/listings/{$listingId}", [
+                'price' => 30000,
+                'stock' => 0,
+            ])
+            ->assertOk()
+            ->assertJsonPath('listing.price', '30000.00')
+            ->assertJsonPath('listing.product_detail.stock', 0);
+
+        $this->assertDatabaseHas('listings', ['id' => $listingId, 'price' => 30000]);
+        $this->assertDatabaseHas('product_details', ['listing_id' => $listingId, 'stock' => 0]);
+    }
+
+    public function test_seller_can_edit_each_variant_stock_and_listing_total(): void
+    {
+        [$user] = $this->activeSeller();
+        $category = $this->category('product', 'fashion');
+        $listing = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/seller/listings', [
+                'title' => 'Kaos untuk edit varian',
+                'description' => 'Listing fashion untuk pengujian stok varian.',
+                'category_id' => $category->id,
+                'type' => 'product',
+                'price' => 50000,
+                'status' => 'active',
+                'condition' => 'new',
+                'stock' => 5,
+                'variant_options' => ['size' => ['M'], 'color' => ['Hitam']],
+                'variants' => [['size' => 'M', 'color' => 'Hitam', 'stock' => 5]],
+            ])
+            ->assertCreated()
+            ->json('listing');
+
+        $this->actingAs($user, 'sanctum')
+            ->putJson("/api/seller/listings/{$listing['id']}", [
+                'price' => 55000,
+                'variants' => [
+                    ['id' => $listing['variants'][0]['id'], 'stock' => 0],
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('listing.product_detail.stock', 0)
+            ->assertJsonPath('listing.variants.0.stock', 0);
+    }
+
     public function test_vehicle_listing_saves_vehicle_details(): void
     {
         [$user] = $this->activeSeller();
@@ -218,7 +281,6 @@ class SellerListingCategoryTest extends TestCase
 
         $this->assertDatabaseCount('listings', 0);
     }
-
 
     public function test_product_stock_cannot_be_zero(): void
     {
@@ -319,5 +381,4 @@ class SellerListingCategoryTest extends TestCase
 
         $this->assertDatabaseCount('listings', 0);
     }
-
 }

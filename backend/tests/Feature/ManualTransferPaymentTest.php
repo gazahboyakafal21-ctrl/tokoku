@@ -8,15 +8,15 @@ use App\Models\Payment;
 use App\Models\PaymentGatewayConfig;
 use App\Models\PaymentTransferProof;
 use App\Models\PlatformSetting;
-use App\Models\ServiceOrder;
 use App\Models\SellerOrder;
+use App\Models\ServiceOrder;
 use App\Models\User;
-use App\Models\VoucherClaim;
 use App\Models\Voucher;
+use App\Models\VoucherClaim;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -73,7 +73,6 @@ class ManualTransferPaymentTest extends TestCase
         return [$order, $payment];
     }
 
-
     private function reserveVoucherForOrder(User $buyer, Order $order): VoucherClaim
     {
         $voucher = Voucher::query()->create([
@@ -115,8 +114,7 @@ class ManualTransferPaymentTest extends TestCase
         User $buyer,
         User $seller,
         string $provider = 'manual_transfer'
-    ): array
-    {
+    ): array {
         $shop = $seller->shop()->create([
             'name' => 'Toko Layanan',
             'slug' => 'toko-layanan-'.$seller->id,
@@ -369,6 +367,10 @@ class ManualTransferPaymentTest extends TestCase
         $this->actingAs($buyer, 'sanctum')
             ->get("/api/service-deliverables/{$deliverableId}/download")
             ->assertNotFound();
+        $this->actingAs($buyer, 'sanctum')
+            ->get("/api/service-deliverables/{$deliverableId}/preview")
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf');
 
         PlatformSetting::query()->create([
             'setting_key' => 'manual_transfer_account',

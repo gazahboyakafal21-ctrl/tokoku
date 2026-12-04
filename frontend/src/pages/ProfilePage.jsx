@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import {
   UserRound, Mail, Phone, AtSign, FileText, ArrowLeft, Camera,
   Save, LoaderCircle, CheckCircle2, AlertCircle, X, ShieldCheck,
-  ShoppingBag, PackageCheck, Sparkles, Trash2, ArrowRight,
+  ShoppingBag, PackageCheck, Sparkles, Trash2, ArrowRight, Headset,
 } from 'lucide-react'
 import api from '../lib/api'
 import ProfileAddressManager from '../components/ProfileAddressManager'
@@ -379,6 +379,14 @@ export default function ProfilePage() {
               </Link>
             )}
           </section>
+          <Link to="/customer-service" className="profile-support-link">
+            <Headset size={18} />
+            <span>
+              <strong>Butuh bantuan?</strong>
+              <small>Hubungi customer service SiTOKO</small>
+            </span>
+            <ArrowRight size={17} />
+          </Link>
           <div className="profile-tip">
             <span><ShieldCheck size={18} /></span>
             <div>

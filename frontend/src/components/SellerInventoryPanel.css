@@ -94,6 +94,69 @@
   background: #f7fafb;
 }
 
+.seller-listing-edit-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 14px;
+  margin: 16px 0;
+  padding: 16px;
+  border: 1px solid #dfe8e8;
+  border-radius: 11px;
+  background: #f8fbfa;
+}
+
+.seller-listing-edit-heading {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.seller-listing-edit-heading > div {
+  display: grid;
+  gap: 4px;
+}
+
+.seller-listing-edit-heading span {
+  color: #3471df;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 1px;
+}
+
+.seller-listing-edit-heading button {
+  padding: 7px 10px;
+  border: 1px solid #dfe4ed;
+  border-radius: 7px;
+  background: #fff;
+  color: #58667e;
+  cursor: pointer;
+}
+
+.seller-listing-edit-form > label {
+  display: grid;
+  gap: 7px;
+  color: #303b50;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.seller-listing-edit-form input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid #dfe4ed;
+  border-radius: 8px;
+  font: inherit;
+}
+
+.seller-listing-edit-form .seller-variant-stock-list,
+.seller-listing-edit-form .seller-listing-form-actions {
+  grid-column: 1 / -1;
+}
+
 .seller-listing-form h3 {
   margin: 0;
 }
@@ -469,6 +532,11 @@
   .seller-listing-grid {
     grid-template-columns: 1fr;
   }
+
+  .seller-listing-edit-form { grid-template-columns: 1fr; }
+  .seller-listing-edit-heading,
+  .seller-listing-edit-form .seller-variant-stock-list,
+  .seller-listing-edit-form .seller-listing-form-actions { grid-column: auto; }
 
   .seller-variant-options,
   .seller-variant-stock-list,

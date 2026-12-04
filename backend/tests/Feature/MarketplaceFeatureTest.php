@@ -3,21 +3,21 @@
 namespace Tests\Feature;
 
 use App\Models\Category;
-use App\Models\ShippingZonePostcode;
-use App\Models\ShippingZone;
-use App\Models\ShippingService;
-use App\Models\ShippingRate;
-use App\Models\ShippingCarrier;
-use App\Models\VoucherClaim;
-use App\Models\Voucher;
 use App\Models\Order;
 use App\Models\PaymentGatewayConfig;
 use App\Models\PlatformCommission;
 use App\Models\Review;
 use App\Models\SellerOrder;
 use App\Models\SellerWallet;
+use App\Models\ShippingCarrier;
+use App\Models\ShippingRate;
+use App\Models\ShippingService;
+use App\Models\ShippingZone;
+use App\Models\ShippingZonePostcode;
 use App\Models\Shop;
 use App\Models\User;
+use App\Models\Voucher;
+use App\Models\VoucherClaim;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -120,7 +120,7 @@ class MarketplaceFeatureTest extends TestCase
         }
 
         $zone = ShippingZone::query()->create([
-            'code' => 'TEST-' . Str::upper(Str::random(8)),
+            'code' => 'TEST-'.Str::upper(Str::random(8)),
             'name' => 'Zona Pengiriman Test',
             'is_active' => true,
         ]);
@@ -131,7 +131,7 @@ class MarketplaceFeatureTest extends TestCase
         ]);
 
         $carrier = ShippingCarrier::query()->create([
-            'code' => 'test-' . Str::lower(Str::random(8)),
+            'code' => 'test-'.Str::lower(Str::random(8)),
             'name' => 'Kurir Test',
             'is_active' => true,
         ]);
@@ -296,7 +296,6 @@ class MarketplaceFeatureTest extends TestCase
         $this->assertSame(0, $buyer->cart->items()->count());
     }
 
-
     public function test_checkout_recalculates_shipping_and_voucher_from_database(): void
     {
         $this->enableMidtrans();
@@ -447,8 +446,7 @@ class MarketplaceFeatureTest extends TestCase
             'used_at' => null,
         ]);
 
-        Http::assertSent(fn ($request) =>
-            $request->url() === 'https://app.sandbox.midtrans.com/snap/v1/transactions'
+        Http::assertSent(fn ($request) => $request->url() === 'https://app.sandbox.midtrans.com/snap/v1/transactions'
             && $request['transaction_details']['gross_amount'] === 120000
         );
     }
@@ -1735,6 +1733,75 @@ class MarketplaceFeatureTest extends TestCase
             ->getJson('/api/messages/conversations')
             ->assertOk()
             ->assertJsonPath('data.0.unread_count', 1);
+    }
+
+    public function test_chat_accepts_only_jpg_jpeg_or_png_image_attachments(): void
+    {
+        Storage::fake('local');
+        [$seller, $shop] = $this->activeSeller();
+        $buyer = User::factory()->create(['role' => 'member', 'status' => 'active']);
+        $conversationId = $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/messages/conversations', ['shop_id' => $shop->id])
+            ->assertCreated()
+            ->json('conversation.id');
+
+        $response = $this->actingAs($buyer, 'sanctum')
+            ->post("/api/messages/conversations/{$conversationId}/messages", [
+                'image' => UploadedFile::fake()->create('bukti.png', 10, 'image/png'),
+            ])
+            ->assertCreated()
+            ->assertJsonPath('message.body', '')
+            ->assertJsonPath('message.image_name', 'bukti.png');
+
+        $messageId = $response->json('message.id');
+        $this->actingAs($seller, 'sanctum')
+            ->get("/api/messages/conversations/{$conversationId}/messages/{$messageId}/image")
+            ->assertOk()
+            ->assertHeader('Content-Type', 'image/png');
+
+        $this->actingAs($buyer, 'sanctum')
+            ->post("/api/messages/conversations/{$conversationId}/messages", [
+                'image' => UploadedFile::fake()->create('dokumen.pdf', 10, 'application/pdf'),
+            ])
+            ->assertUnprocessable();
+    }
+
+    public function test_customer_support_chat_is_visible_to_admin_and_private_to_customer(): void
+    {
+        $buyer = User::factory()->create(['role' => 'member', 'status' => 'active']);
+        $stranger = User::factory()->create(['role' => 'member', 'status' => 'active']);
+        $admin = User::factory()->create(['role' => 'admin', 'status' => 'active']);
+        $conversationId = $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/support/conversations')
+            ->assertCreated()
+            ->json('conversation.id');
+
+        $this->actingAs($buyer, 'sanctum')
+            ->postJson("/api/support/conversations/{$conversationId}/messages", [
+                'message' => 'Saya perlu bantuan dengan pesanan.',
+            ])
+            ->assertCreated();
+
+        $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/support/conversations')
+            ->assertOk()
+            ->assertJsonPath('data.0.buyer.id', $buyer->id)
+            ->assertJsonPath('data.0.latest_message', 'Saya perlu bantuan dengan pesanan.');
+
+        $this->actingAs($admin, 'sanctum')
+            ->postJson("/api/support/conversations/{$conversationId}/messages", [
+                'message' => 'Kami akan membantu memeriksa pesanan Anda.',
+            ])
+            ->assertCreated();
+
+        $this->actingAs($stranger, 'sanctum')
+            ->getJson("/api/support/conversations/{$conversationId}/messages")
+            ->assertNotFound();
+
+        $this->actingAs($buyer, 'sanctum')
+            ->getJson("/api/support/conversations/{$conversationId}/messages")
+            ->assertOk()
+            ->assertJsonPath('data.1.sender_name', $admin->name);
     }
 
     public function test_chat_rejects_self_contact_and_suspended_shop_messages(): void

@@ -12,6 +12,7 @@ import CartPage from './pages/CartPage.jsx'
 import PaymentPage from './pages/PaymentPage.jsx'
 import OrdersPage from './pages/OrdersPage.jsx'
 import MessagesPage from './pages/MessagesPage.jsx'
+import CustomerServicePage from './pages/CustomerServicePage.jsx'
 import SellerStartPage from './pages/SellerStartPage.jsx'
 import SellerDashboardPage from './pages/SellerDashboardPage.jsx'
 import AdminShopsPage from './pages/AdminShopsPage.jsx'
@@ -40,6 +41,7 @@ createRoot(document.getElementById('root')).render(
           <Route path="/payment/:orderId" element={<ProtectedRoute><PaymentPage /></ProtectedRoute>} />
           <Route path="/orders" element={<ProtectedRoute><OrdersPage /></ProtectedRoute>} />
           <Route path="/messages" element={<ProtectedRoute><MessagesPage /></ProtectedRoute>} />
+          <Route path="/customer-service" element={<ProtectedRoute><CustomerServicePage /></ProtectedRoute>} />
           <Route path="/seller/start" element={<ProtectedRoute><SellerStartPage /></ProtectedRoute>} />
           <Route path="/seller/dashboard" element={<ProtectedRoute><SellerDashboardPage /></ProtectedRoute>} />
           <Route path="/admin/shops" element={<ProtectedRoute><AdminShopsPage /></ProtectedRoute>} />

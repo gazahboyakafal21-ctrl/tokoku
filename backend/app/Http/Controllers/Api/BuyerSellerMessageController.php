@@ -8,6 +8,7 @@ use App\Models\Shop;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 
 class BuyerSellerMessageController extends Controller
@@ -26,7 +27,7 @@ class BuyerSellerMessageController extends Controller
                 'buyer:id,name',
                 'shop:id,user_id,name,slug,status,suspended_at',
                 'shop.user:id,name,status',
-                'latestMessage:id,conversation_id,sender_id,body,created_at',
+                'latestMessage:id,conversation_id,sender_id,body,image_path,image_original_name,created_at',
             ])
             ->withCount([
                 'messages as unread_count' => fn (Builder $query) => $query
@@ -54,7 +55,10 @@ class BuyerSellerMessageController extends Controller
                         'name' => $otherParty->name,
                     ],
                     'role' => $isSeller ? 'seller' : 'buyer',
-                    'latest_message' => $conversation->latestMessage,
+                    'latest_message' => $conversation->latestMessage ? [
+                        'body' => $conversation->latestMessage->body,
+                        'has_image' => (bool) $conversation->latestMessage->image_path,
+                    ] : null,
                     'unread_count' => $conversation->unread_count,
                     'updated_at' => $conversation->updated_at,
                 ];
@@ -124,6 +128,10 @@ class BuyerSellerMessageController extends Controller
                 'sender_name' => $message->sender->name,
                 'is_mine' => $message->sender_id === $user->id,
                 'body' => $message->body,
+                'image_url' => $message->image_path
+                    ? route('messages.image', [$conversationId, $message->id])
+                    : null,
+                'image_name' => $message->image_original_name,
                 'read_at' => $message->read_at,
                 'created_at' => $message->created_at,
             ]),
@@ -135,12 +143,13 @@ class BuyerSellerMessageController extends Controller
         $user = $request->user();
         $this->ensureMember($user->role);
         $validated = $request->validate([
-            'message' => ['required', 'string', 'max:2000'],
+            'message' => ['nullable', 'string', 'max:2000'],
+            'image' => ['nullable', 'file', 'mimes:jpg,jpeg,png', 'max:5120'],
         ]);
-        $body = trim($validated['message']);
-        if ($body === '') {
+        $body = trim($validated['message'] ?? '');
+        if ($body === '' && ! $request->hasFile('image')) {
             throw ValidationException::withMessages([
-                'message' => ['Pesan tidak boleh kosong.'],
+                'message' => ['Tulis pesan atau lampirkan foto.'],
             ]);
         }
 
@@ -153,10 +162,24 @@ class BuyerSellerMessageController extends Controller
             return response()->json(['message' => 'Chat sementara tidak dapat mengirim pesan karena toko tidak aktif.'], 409);
         }
 
-        $message = $conversation->messages()->create([
-            'sender_id' => $user->id,
-            'body' => $body,
-        ]);
+        $image = $request->file('image');
+        $path = $image?->store('buyer-seller-messages/'.$conversation->id, 'local');
+        try {
+            $message = $conversation->messages()->create([
+                'sender_id' => $user->id,
+                'body' => $body,
+                'image_path' => $path,
+                'image_mime_type' => $image?->getMimeType(),
+                'image_original_name' => $image
+                    ? mb_substr(basename($image->getClientOriginalName()), 0, 255)
+                    : null,
+            ]);
+        } catch (\Throwable $exception) {
+            if ($path) {
+                Storage::disk('local')->delete($path);
+            }
+            throw $exception;
+        }
         $conversation->touch();
         $message->load('sender:id,name');
 
@@ -167,10 +190,37 @@ class BuyerSellerMessageController extends Controller
                 'sender_name' => $message->sender->name,
                 'is_mine' => true,
                 'body' => $message->body,
+                'image_url' => $message->image_path
+                    ? route('messages.image', [$conversationId, $message->id])
+                    : null,
+                'image_name' => $message->image_original_name,
                 'read_at' => $message->read_at,
                 'created_at' => $message->created_at,
             ],
         ], 201);
+    }
+
+    public function image(Request $request, int $conversationId, int $messageId)
+    {
+        $user = $request->user();
+        $this->ensureMember($user->role);
+        $conversation = BuyerSellerConversation::query()
+            ->with('shop:id,user_id')
+            ->findOrFail($conversationId);
+        $this->ensureParticipant($conversation, $user->id, $conversation->shop->user_id);
+        $message = $conversation->messages()->findOrFail($messageId);
+        abort_unless($message->image_path, 404);
+
+        return Storage::disk('local')->response(
+            $message->image_path,
+            $message->image_original_name,
+            [
+                'Content-Type' => $message->image_mime_type,
+                'X-Content-Type-Options' => 'nosniff',
+                'Cache-Control' => 'private, no-store',
+            ],
+            'inline',
+        );
     }
 
     private function ensureMember(string $role): void

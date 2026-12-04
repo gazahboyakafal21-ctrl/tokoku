@@ -11,6 +11,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class SellerListingController extends Controller
 {
@@ -90,7 +91,7 @@ class SellerListingController extends Controller
         $categoryType = $category->parent?->type ?? $category->type;
 
         if ($categoryType !== $validated['type']) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
+            throw ValidationException::withMessages([
                 'category_id' => ['Kategori tidak sesuai dengan jenis produk atau layanan.'],
             ]);
         }
@@ -141,7 +142,7 @@ class SellerListingController extends Controller
         $validated = array_merge($validated, $request->validate($categorySpecificRules));
 
         if ($validated['type'] === 'product' && $isElectronics && trim((string) ($validated['brand'] ?? '')) === '') {
-            throw \Illuminate\Validation\ValidationException::withMessages([
+            throw ValidationException::withMessages([
                 'brand' => ['Merek wajib diisi untuk kategori elektronik.'],
             ]);
         }
@@ -149,7 +150,7 @@ class SellerListingController extends Controller
         $variantRows = $this->validatedVariants($validated, $isFashion);
         $totalVariantStock = array_sum(array_column($variantRows, 'stock'));
         if ($totalVariantStock > 100000) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
+            throw ValidationException::withMessages([
                 'variants' => ['Total stok seluruh varian tidak boleh melebihi 100.000.'],
             ]);
         }
@@ -268,7 +269,10 @@ class SellerListingController extends Controller
             'price' => ['sometimes', 'required', 'numeric', 'min:0'],
             'status' => ['sometimes', 'required', 'in:draft,active,paused'],
             'condition' => ['sometimes', 'in:new,like_new,good,fair'],
-            'stock' => ['sometimes', 'integer', 'min:1', 'max:100000'],
+            'stock' => ['sometimes', 'integer', 'min:0', 'max:100000'],
+            'variants' => ['sometimes', 'array', 'min:1', 'max:100'],
+            'variants.*.id' => ['required', 'integer', 'distinct'],
+            'variants.*.stock' => ['required', 'integer', 'min:0', 'max:100000'],
             'weight_grams' => ['nullable', 'integer', 'min:1', 'max:1000000'],
             'dp_percentage' => ['sometimes', 'required', 'numeric', 'min:30', 'max:70'],
             'free_revision_limit' => ['nullable', 'integer', 'min:0', 'max:100'],
@@ -281,7 +285,7 @@ class SellerListingController extends Controller
             $categoryType = $category->parent?->type ?? $category->type;
 
             if ($categoryType !== $listing->type) {
-                throw \Illuminate\Validation\ValidationException::withMessages([
+                throw ValidationException::withMessages([
                     'category_id' => ['Kategori tidak sesuai dengan jenis listing ini.'],
                 ]);
             }
@@ -313,9 +317,35 @@ class SellerListingController extends Controller
             $listing->save();
 
             if ($listing->type === 'product' && $listing->productDetail) {
+                if (isset($validated['variants'])) {
+                    $totalStock = array_sum(array_column($validated['variants'], 'stock'));
+                    if ($totalStock > 100000) {
+                        throw ValidationException::withMessages([
+                            'variants' => ['Total stok seluruh varian tidak boleh melebihi 100.000.'],
+                        ]);
+                    }
+
+                    $variantIds = collect($validated['variants'])->pluck('id')->map(fn ($id) => (int) $id);
+                    $listingVariantIds = $listing->variants()->lockForUpdate()->pluck('id');
+                    if ($variantIds->sort()->values()->all() !== $listingVariantIds->sort()->values()->all()) {
+                        throw ValidationException::withMessages([
+                            'variants' => ['Varian yang diperbarui tidak sesuai dengan produk ini.'],
+                        ]);
+                    }
+
+                    foreach ($validated['variants'] as $variant) {
+                        $listing->variants()->whereKey($variant['id'])->update([
+                            'stock' => $variant['stock'],
+                        ]);
+                    }
+                }
+
+                $variantStock = isset($validated['variants'])
+                    ? $listing->variants()->sum('stock')
+                    : null;
                 $listing->productDetail()->update([
                     'condition' => $validated['condition'] ?? $listing->productDetail->condition,
-                    'stock' => $validated['stock'] ?? $listing->productDetail->stock,
+                    'stock' => $variantStock ?? $validated['stock'] ?? $listing->productDetail->stock,
                     'weight_grams' => array_key_exists('weight_grams', $validated)
                         ? $validated['weight_grams']
                         : $listing->productDetail->weight_grams,
@@ -382,14 +412,14 @@ class SellerListingController extends Controller
         $colors = array_values(array_unique(array_map('trim', $options['color'] ?? [])));
 
         if (! $isFashion && ($sizes || $colors || $submittedVariants)) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
+            throw ValidationException::withMessages([
                 'variants' => ['Varian ukuran dan warna hanya tersedia untuk kategori fashion.'],
             ]);
         }
 
         if (! $sizes && ! $colors) {
             if ($submittedVariants) {
-                throw \Illuminate\Validation\ValidationException::withMessages([
+                throw ValidationException::withMessages([
                     'variants' => ['Tambahkan ukuran atau warna sebelum mengatur stok varian.'],
                 ]);
             }
@@ -415,7 +445,7 @@ class SellerListingController extends Controller
             $color = isset($variant['color']) ? trim($variant['color']) : null;
             $key = json_encode([$size, $color]);
             if (! isset($expected[$key]) || isset($normalized[$key])) {
-                throw \Illuminate\Validation\ValidationException::withMessages([
+                throw ValidationException::withMessages([
                     'variants' => ['Setiap kombinasi ukuran dan warna harus diisi tepat satu kali.'],
                 ]);
             }
@@ -427,7 +457,7 @@ class SellerListingController extends Controller
         }
 
         if (count($normalized) !== count($expected)) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
+            throw ValidationException::withMessages([
                 'variants' => ['Stok harus diatur untuk setiap kombinasi ukuran dan warna.'],
             ]);
         }

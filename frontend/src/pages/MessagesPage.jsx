@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, MessageCircle, Send, ShieldCheck, Store } from 'lucide-react'
+import { ArrowLeft, ImagePlus, MessageCircle, Send, ShieldCheck, Store, X } from 'lucide-react'
 import MarketplaceFooter from '../components/MarketplaceFooter.jsx'
 import MarketplaceHeader from '../components/MarketplaceHeader.jsx'
 import api from '../lib/api'
+import MessagePhoto from '../components/MessagePhoto.jsx'
 import './MessagesPage.css'
 
 export default function MessagesPage() {
@@ -13,6 +14,7 @@ export default function MessagesPage() {
   const [conversations, setConversations] = useState([])
   const [messageState, setMessageState] = useState({ conversationId: null, items: [] })
   const [draft, setDraft] = useState('')
+  const [photo, setPhoto] = useState(null)
   const [loading, setLoading] = useState(true)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
@@ -109,12 +111,17 @@ export default function MessagesPage() {
   const sendMessage = async (event) => {
     event.preventDefault()
     const message = draft.trim()
-    if (!message || !selectedId || sending || !selectedConversation?.can_send) return
+    if ((!message && !photo) || !selectedId || sending || !selectedConversation?.can_send) return
 
     setSending(true)
     setError('')
     try {
-      const { data } = await api.post(`/messages/conversations/${selectedId}/messages`, { message })
+      const payload = new FormData()
+      if (message) payload.append('message', message)
+      if (photo) payload.append('image', photo)
+      const { data } = await api.post(`/messages/conversations/${selectedId}/messages`, payload, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
       setMessageState((current) => ({
         conversationId: selectedId,
         items: [
@@ -124,6 +131,7 @@ export default function MessagesPage() {
       }))
       lastMessageId.current = Math.max(lastMessageId.current, data.message.id)
       setDraft('')
+      setPhoto(null)
       setConversations((current) => current.map((conversation) => (
         String(conversation.id) === selectedId
           ? {
@@ -223,6 +231,9 @@ export default function MessagesPage() {
                         >
                           {!message.is_mine && <small>{message.sender_name}</small>}
                           <p>{message.body}</p>
+                          {message.image_url && (
+                            <MessagePhoto src={message.image_url} alt={message.image_name || 'Foto dari percakapan'} />
+                          )}
                           <time dateTime={message.created_at}>
                             {new Date(message.created_at).toLocaleTimeString('id-ID', {
                               hour: '2-digit',
@@ -244,13 +255,39 @@ export default function MessagesPage() {
                         value={draft}
                         onChange={(event) => setDraft(event.target.value)}
                         maxLength={2000}
-                        rows={2}
+                        rows={1}
                         placeholder="Tulis pesan dengan sopan..."
-                        required
                       />
-                      <button type="submit" disabled={sending || !draft.trim()}>
+                      <label className="messages-photo-button" title="Kirim foto JPG atau PNG">
+                        <ImagePlus size={18} />
+                        <span className="visually-hidden">Pilih foto JPG, JPEG, atau PNG</span>
+                        <input
+                          type="file"
+                          accept=".jpg,.jpeg,.png,image/jpeg,image/png"
+                          onChange={(event) => {
+                            const selectedPhoto = event.target.files?.[0]
+                            event.target.value = ''
+                            if (!selectedPhoto) return
+                            if (!['image/jpeg', 'image/png'].includes(selectedPhoto.type)) {
+                              setError('Foto harus berformat JPG, JPEG, atau PNG.')
+                              return
+                            }
+                            setError('')
+                            setPhoto(selectedPhoto)
+                          }}
+                        />
+                      </label>
+                      <button type="submit" disabled={sending || (!draft.trim() && !photo)}>
                         <Send size={17} /> {sending ? 'Mengirim' : 'Kirim'}
                       </button>
+                      {photo && (
+                        <span className="messages-photo-selected">
+                          {photo.name}
+                          <button type="button" onClick={() => setPhoto(null)} aria-label="Hapus foto terpilih">
+                            <X size={14} />
+                          </button>
+                        </span>
+                      )}
                     </form>
                   ) : (
                     <p className="messages-disabled-note">

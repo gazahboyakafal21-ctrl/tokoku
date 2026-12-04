@@ -11,6 +11,9 @@ class BuyerSellerMessage extends Model
         'conversation_id',
         'sender_id',
         'body',
+        'image_path',
+        'image_mime_type',
+        'image_original_name',
         'read_at',
     ];
 

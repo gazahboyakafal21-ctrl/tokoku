@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { LoaderCircle, Package, Plus, RefreshCw, Trash2, Upload } from 'lucide-react'
+import { LoaderCircle, Package, Pencil, Plus, RefreshCw, Trash2, Upload } from 'lucide-react'
 import api from '../lib/api'
 import './SellerInventoryPanel.css'
 
@@ -48,6 +48,10 @@ export default function SellerInventoryPanel({ shop }) {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [showForm, setShowForm] = useState(false)
+  const [editingListing, setEditingListing] = useState(null)
+  const [editPrice, setEditPrice] = useState('')
+  const [editStock, setEditStock] = useState('')
+  const [editVariantStocks, setEditVariantStocks] = useState({})
   const [form, setForm] = useState(emptyForm)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -241,6 +245,51 @@ export default function SellerInventoryPanel({ shop }) {
     }
   }
 
+  const beginEditListing = (listing) => {
+    setEditingListing(listing)
+    setEditPrice(String(listing.price))
+    setEditStock(String(listing.product_detail?.stock ?? 0))
+    setEditVariantStocks(Object.fromEntries(
+      (listing.variants || []).map((variant) => [variant.id, String(variant.stock)])
+    ))
+    setError('')
+    setNotice('')
+  }
+
+  const saveListingChanges = async (event) => {
+    event.preventDefault()
+    if (!editingListing) return
+
+    setSaving(true)
+    setError('')
+    setNotice('')
+    const payload = {
+      price: Number(editPrice),
+      ...(editingListing.variants?.length
+        ? {
+          variants: editingListing.variants.map((variant) => ({
+            id: variant.id,
+            stock: Number(editVariantStocks[variant.id]),
+          })),
+        }
+        : { stock: Number(editStock) }),
+    }
+
+    try {
+      await api.put(`/seller/listings/${editingListing.id}`, payload)
+      setNotice('Harga dan stok listing berhasil diperbarui.')
+      setEditingListing(null)
+      await loadData()
+    } catch (err) {
+      const validation = err.response?.data?.errors
+      setError(validation
+        ? Object.values(validation).flat().join(' ')
+        : err.response?.data?.message || 'Harga dan stok gagal diperbarui.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const updateServiceDp = async (listing) => {
     const dpPercentage = serviceDpValues[listing.id]
     if (!dpPercentage || Number(dpPercentage) < 30 || Number(dpPercentage) > 70) {
@@ -430,6 +479,7 @@ export default function SellerInventoryPanel({ shop }) {
                 {availableCategories.length === 0 && (
                   <option value="" disabled>Belum ada kategori untuk jenis ini</option>
                 )}
+
               </select>
             </label>
             <label>
@@ -689,6 +739,69 @@ export default function SellerInventoryPanel({ shop }) {
         </form>
       )}
 
+      {editingListing && (
+        <form className="seller-listing-edit-form" onSubmit={saveListingChanges}>
+          <div className="seller-listing-edit-heading">
+            <div>
+              <span>EDIT LISTING</span>
+              <strong>{editingListing.title}</strong>
+            </div>
+            <button type="button" onClick={() => setEditingListing(null)} disabled={saving}>Tutup</button>
+          </div>
+          <label>
+            Harga (Rp)
+            <input
+              type="number"
+              min="0"
+              step="100"
+              value={editPrice}
+              onChange={(event) => setEditPrice(event.target.value)}
+              required
+            />
+          </label>
+          {editingListing.type === 'product' && (editingListing.variants?.length ? (
+            <div className="seller-variant-stock-list">
+              {editingListing.variants.map((variant) => (
+                <label key={variant.id}>
+                  <span>{Object.values(variant.attributes || {}).join(' / ') || 'Varian'}</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="100000"
+                    value={editVariantStocks[variant.id] ?? ''}
+                    onChange={(event) => setEditVariantStocks((current) => ({
+                      ...current,
+                      [variant.id]: event.target.value,
+                    }))}
+                    required
+                    aria-label={`Stok ${Object.values(variant.attributes || {}).join(' ')}`}
+                  />
+                </label>
+              ))}
+            </div>
+          ) : (
+            <label>
+              Stok tersedia
+              <input
+                type="number"
+                min="0"
+                max="100000"
+                value={editStock}
+                onChange={(event) => setEditStock(event.target.value)}
+                required
+              />
+            </label>
+          ))}
+          <div className="seller-listing-form-actions">
+            <button type="button" onClick={() => setEditingListing(null)} disabled={saving}>Batal</button>
+            <button type="submit" disabled={saving}>
+              {saving ? <LoaderCircle size={16} className="seller-spinner" /> : <Pencil size={15} />}
+              Simpan perubahan
+            </button>
+          </div>
+        </form>
+      )}
+
       {loading ? (
         <div className="seller-inventory-loading"><LoaderCircle size={22} className="seller-spinner" /> Memuat listing...</div>
       ) : listings.length === 0 ? (
@@ -741,6 +854,13 @@ export default function SellerInventoryPanel({ shop }) {
                 </div>
               )}
               <div className="seller-listing-actions">
+                <button
+                  type="button"
+                  onClick={() => beginEditListing(listing)}
+                  aria-label={`Edit harga dan stok ${listing.title}`}
+                >
+                  <Pencil size={15} />
+                </button>
                 {listing.status !== 'active' ? (
                   <button type="button" onClick={() => updateListingStatus(listing, 'active')}>Aktifkan</button>
                 ) : (

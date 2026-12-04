@@ -75,6 +75,7 @@ class CatalogController extends Controller
             'type' => ['nullable', 'in:product,service'],
             'sort' => ['nullable', 'in:newest,popular,price_low,price_high'],
             'shop_id' => ['nullable', 'integer', 'exists:shops,id'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
 
         $query = Listing::query()
@@ -130,7 +131,7 @@ class CatalogController extends Controller
             default => $query->latest(),
         };
 
-        $pagination = $query->paginate(20);
+        $pagination = $query->paginate($validated['per_page'] ?? 20);
 
         if (($validated['sort'] ?? 'newest') === 'popular') {
             $pagination->getCollection()->each(function ($listing) {
