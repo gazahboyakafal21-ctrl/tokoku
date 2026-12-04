@@ -51,6 +51,20 @@ class SellerListingCategoryTest extends TestCase
         );
     }
 
+    public function test_category_list_contains_distinct_product_and_service_categories(): void
+    {
+        [$user] = $this->activeSeller();
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->getJson('/api/seller/listings/categories')
+            ->assertOk();
+
+        $categories = collect($response->json('categories'));
+        $this->assertTrue($categories->contains(fn ($category) => $category['type'] === 'product'));
+        $this->assertTrue($categories->contains(fn ($category) => $category['type'] === 'service'));
+        $this->assertTrue($categories->contains(fn ($category) => $category['slug'] === 'tutoring'));
+    }
+
     public function test_product_cannot_be_created_with_service_category(): void
     {
         [$user] = $this->activeSeller();

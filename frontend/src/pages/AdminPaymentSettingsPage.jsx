@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
-  ArrowLeft, CreditCard, Plus, RefreshCw, ShieldCheck, Landmark,
+  ArrowLeft, CreditCard, Plus, RefreshCw, ShieldCheck,
   CheckCircle, XCircle, Clock, Eye, EyeOff, Trash2
 } from 'lucide-react'
 import api from '../lib/api'
@@ -229,7 +229,6 @@ export default function AdminPaymentSettingsPage() {
       <header className="payment-admin-top">
         <Link to="/"><ArrowLeft size={17} /> Kembali</Link>
         <strong><ShieldCheck size={20} /> SiTOKO - Serba Ada Admin</strong>
-        <Link className="payment-manual-admin-link" to="/admin/payments/manual"><Landmark size={16} /> Transfer Manual</Link>
       </header>
 
       <section className="payment-admin-content">

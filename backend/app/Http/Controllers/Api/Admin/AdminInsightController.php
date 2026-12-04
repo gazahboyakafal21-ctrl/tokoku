@@ -19,6 +19,30 @@ class AdminInsightController extends Controller
         $from = $validated['from'] ?? now()->subDays(29)->toDateString();
         $dateRange = [$from.' 00:00:00', $to.' 23:59:59'];
 
+        $paidOrders = DB::table('orders')
+            ->where('payment_status', 'paid')
+            ->whereBetween('created_at', $dateRange);
+        $monthExpression = DB::connection()->getDriverName() === 'sqlite'
+            ? "strftime('%Y-%m', created_at)"
+            : "DATE_FORMAT(created_at, '%Y-%m')";
+        $customerGrowth = DB::table('users')
+            ->where('role', 'member')
+            ->whereBetween('created_at', $dateRange)
+            ->selectRaw($monthExpression.' as period')
+            ->selectRaw('COUNT(*) as new_customers')
+            ->groupBy('period')
+            ->orderBy('period')
+            ->get();
+        $overview = [
+            'paid_order_count' => (int) (clone $paidOrders)->count(),
+            'paid_sales_total' => (float) (clone $paidOrders)->sum('grand_total'),
+            'unique_customers' => (int) (clone $paidOrders)->distinct()->count('user_id'),
+            'new_accounts' => (int) DB::table('users')
+                ->where('role', 'member')
+                ->whereBetween('created_at', $dateRange)
+                ->count(),
+        ];
+
         $topListings = DB::table('order_items')
             ->join('seller_orders', 'seller_orders.id', '=', 'order_items.seller_order_id')
             ->join('orders', 'orders.id', '=', 'seller_orders.order_id')
@@ -61,9 +85,6 @@ class AdminInsightController extends Controller
             ->limit(10)
             ->get();
 
-        $monthExpression = DB::connection()->getDriverName() === 'sqlite'
-            ? "strftime('%Y-%m', created_at)"
-            : "DATE_FORMAT(created_at, '%Y-%m')";
         $sellerGrowth = DB::table('shops')
             ->whereBetween('created_at', $dateRange)
             ->selectRaw($monthExpression.' as period')
@@ -92,6 +113,8 @@ class AdminInsightController extends Controller
 
         return response()->json([
             'filters' => ['from' => $from, 'to' => $to],
+            'overview' => $overview,
+            'customer_growth' => $customerGrowth,
             'top_listings' => $topListings,
             'top_shops' => $topShops,
             'seller_growth' => $sellerGrowth,

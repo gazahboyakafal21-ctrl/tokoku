@@ -44,19 +44,7 @@ class MarketplaceFeatureTest extends TestCase
             ],
             'payment_methods' => ['snap'],
         ]);
-
-        DB::table('platform_settings')->updateOrInsert(
-            ['setting_key' => 'midtrans_checkout_enabled'],
-            [
-                'setting_value' => json_encode(['enabled' => true]),
-                'description' => 'Flag aktivasi checkout Midtrans untuk pengujian.',
-                'updated_by' => null,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]
-        );
     }
-
 
     private function attachReservedVoucher(Order $order, User $buyer): VoucherClaim
     {
@@ -1204,7 +1192,7 @@ class MarketplaceFeatureTest extends TestCase
             ->assertOk();
 
         $shippingRateId = $this->shippingRateFor($shop);
-        $this->actingAs($buyer, 'sanctum')
+        $checkout = $this->actingAs($buyer, 'sanctum')
             ->postJson('/api/orders/checkout', [
                 'address_id' => $address->id,
                 'shipping_rate_ids' => [$shop->id => $shippingRateId],
@@ -1216,6 +1204,10 @@ class MarketplaceFeatureTest extends TestCase
             ->assertJsonPath('order.seller_orders.0.items.0.quantity', 2)
             ->assertJsonPath('payment_url', 'https://app.sandbox.midtrans.com/snap/v2/vtweb/sandbox-token');
 
+        $this->assertSame(
+            '/payment/'.$checkout->json('order.id'),
+            $checkout->json('payment_page_url')
+        );
         $this->assertSame(3, $buyNowListing->fresh()->productDetail->stock);
         $this->assertSame(5, $cartListing->fresh()->productDetail->stock);
         $this->assertDatabaseCount('cart_items', 1);

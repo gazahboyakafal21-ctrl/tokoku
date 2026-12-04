@@ -46,23 +46,7 @@ function getPaymentActions(order) {
   const canCancel = order.can_cancel === true
   const expiration = order.payment_expires_at ? Date.parse(order.payment_expires_at) : NaN
   const expired = Number.isFinite(expiration) && expiration <= Date.now()
-  let paymentUrl = null
-
-  if (canCancel && !expired && typeof order.payment_url === 'string') {
-    try {
-      const url = new URL(order.payment_url)
-      const isSnapUrl = url.protocol === 'https:'
-        && ['app.midtrans.com', 'app.sandbox.midtrans.com'].includes(url.hostname)
-        && url.pathname.startsWith('/snap/')
-        && url.pathname.length > '/snap/'.length
-
-      if (isSnapUrl) paymentUrl = url.href
-    } catch {
-      paymentUrl = null
-    }
-  }
-
-  return { canCancel, expired, paymentUrl }
+  return { canCancel, expired }
 }
 
 export default function OrdersPage() {
@@ -293,7 +277,7 @@ export default function OrdersPage() {
                   </footer>
 
                   {order.displayStatus === 'awaiting_payment' && (() => {
-                    const { canCancel, expired, paymentUrl } = getPaymentActions(order)
+                    const { canCancel, expired } = getPaymentActions(order)
 
                     if (order.payment_status !== 'pending' || order.status !== 'pending') {
                       return null
@@ -313,15 +297,6 @@ export default function OrdersPage() {
                           >
                             <CreditCard size={16} /> Kembali ke pembayaran
                           </Link>
-                          {paymentUrl && (
-                            <button
-                              type="button"
-                              className="order-pay-button"
-                              onClick={() => window.location.assign(paymentUrl)}
-                            >
-                              <CreditCard size={16} /> Bayar dengan Midtrans
-                            </button>
-                          )}
                           {canCancel && (
                             <button
                               type="button"

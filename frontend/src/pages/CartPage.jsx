@@ -114,8 +114,10 @@ function CartPage() {
       const rows = data.addresses || []
       setAddresses(rows)
       setSelectedAddress(String(rows.find((address) => address.is_default)?.id || rows[0]?.id || ''))
-    }).catch(() => {})
-  }, [])
+    }).catch((error) => {
+      showToast(error.response?.data?.message || 'Alamat gagal dimuat. Silakan coba lagi.', 'error')
+    })
+  }, [showToast])
 
   useEffect(() => {
     if (!sessionStorage.getItem('tokoku_token')) return undefined
@@ -342,7 +344,6 @@ function CartPage() {
     const checkoutPayload = {
       address_id: Number(selectedAddress),
       notes: '',
-      payment_method: 'manual_transfer',
     }
 
     if (checkoutProductSubtotal > 0 && shippingQuote?.requires_shipping) {
@@ -1126,7 +1127,7 @@ function CartPage() {
                   )}
                   <div className="cart-summary-row">
                     <span>Pajak</span>
-                    <strong>Menunggu konfigurasi</strong>
+                    <strong>{formatPrice(0)}</strong>
                   </div>
                 </>
               )}
@@ -1134,8 +1135,8 @@ function CartPage() {
               <div className="cart-summary-note">
                 <PackageCheck size={18} />
                 Ongkir menggunakan tarif referensi terverifikasi. Penjual tetap memproses
-                pengiriman dan memperbarui nomor resi. Pajak belum termasuk karena
-                konfigurasi pajak belum tersedia.
+                pengiriman dan memperbarui nomor resi. Pajak saat ini Rp0 karena tarif
+                pajak belum dikonfigurasi.
               </div>
 
               <div className="cart-summary-total">

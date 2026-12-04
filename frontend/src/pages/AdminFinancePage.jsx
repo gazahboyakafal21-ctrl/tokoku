@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   ArrowLeft, Banknote, CheckCircle2, Clock3, LoaderCircle,
-  RefreshCw, ShieldCheck, TrendingUp, Wallet,
+  Printer, RefreshCw, ShieldCheck, TrendingUp, Wallet,
 } from 'lucide-react'
 import api from '../lib/api'
 import './AdminFinancePage.css'
@@ -172,20 +172,26 @@ export default function AdminFinancePage() {
             <h1>Insight & pembayaran seller</h1>
             <p>Pantau performa marketplace dan kelola pencairan saldo seller.</p>
           </div>
-          <button type="button" className="finance-refresh" onClick={loadData} disabled={loading}>
-            {loading ? <LoaderCircle className="spin" size={16} /> : <RefreshCw size={16} />}
-            Perbarui
-          </button>
+          <div className="finance-heading-actions">
+            <button type="button" className="finance-print" onClick={() => window.print()}>
+              <Printer size={16} /> Cetak laporan
+            </button>
+            <button type="button" className="finance-refresh" onClick={loadData} disabled={loading}>
+              {loading ? <LoaderCircle className="spin" size={16} /> : <RefreshCw size={16} />}
+              Perbarui
+            </button>
+          </div>
         </div>
 
         {error && <div className="finance-alert error" role="alert">{error}</div>}
         {notice && <div className="finance-alert success" role="status"><CheckCircle2 size={17} />{notice}</div>}
 
-        <section className="finance-section">
+        <section className="finance-section finance-insights-section">
           <div className="finance-section-heading">
             <div>
               <h2>Insight marketplace</h2>
-              <p>Data penjualan pesanan selesai dan telah dibayar.</p>
+              <p>Ringkasan pesanan terbayar dan tren pelanggan. Produk terlaris dihitung dari pesanan selesai.</p>
+              <p className="finance-report-range">Periode laporan: {filters.from} — {filters.to}</p>
             </div>
             <div className="finance-date-filters">
               <label>Dari <input type="date" value={filters.from} max={filters.to} onChange={(event) => setFilters((current) => ({ ...current, from: event.target.value }))} /></label>
@@ -196,6 +202,10 @@ export default function AdminFinancePage() {
           {loading && !insights ? <p className="finance-empty">Memuat insight...</p> : insights && (
             <>
               <div className="finance-stat-grid">
+                <article><span><Banknote size={17} /> Penjualan terbayar</span><strong>{money(insights.overview?.paid_sales_total)}</strong></article>
+                <article><span><CheckCircle2 size={17} /> Pesanan terbayar</span><strong>{insights.overview?.paid_order_count || 0}</strong></article>
+                <article><span><TrendingUp size={17} /> Pembeli unik</span><strong>{insights.overview?.unique_customers || 0}</strong></article>
+                <article><span><TrendingUp size={17} /> Akun baru</span><strong>{insights.overview?.new_accounts || 0}</strong></article>
                 <article><span><Wallet size={17} /> Saldo seller tersedia</span><strong>{money(insights.wallets.available_balance)}</strong></article>
                 <article><span><Clock3 size={17} /> Saldo tertahan</span><strong>{money(insights.wallets.pending_balance)}</strong></article>
                 <article><span><TrendingUp size={17} /> Seller baru</span><strong>{(insights.seller_growth || []).reduce((sum, item) => sum + Number(item.new_sellers), 0)}</strong></article>
@@ -245,6 +255,17 @@ export default function AdminFinancePage() {
                   ) : <p className="finance-empty">Belum ada seller baru pada rentang ini.</p>}
                 </div>
                 <div className="finance-table-wrap">
+                  <h3>Pertumbuhan pelanggan</h3>
+                  {(insights.customer_growth || []).length ? (
+                    <table>
+                      <thead><tr><th>Periode</th><th>Akun anggota baru</th></tr></thead>
+                      <tbody>{insights.customer_growth.map((item) => (
+                        <tr key={item.period}><td>{formatPeriod(item.period)}</td><td>{item.new_customers}</td></tr>
+                      ))}</tbody>
+                    </table>
+                  ) : <p className="finance-empty">Belum ada akun baru pada rentang ini.</p>}
+                </div>
+                <div className="finance-table-wrap">
                   <h3>Ringkasan payout</h3>
                   {(insights.payouts || []).length ? (
                     <table>
@@ -260,7 +281,7 @@ export default function AdminFinancePage() {
           )}
         </section>
 
-        <section className="finance-section">
+        <section className="finance-section finance-payout-section">
           <div className="finance-section-heading">
             <div>
               <h2>Saldo siap dicairkan</h2>
@@ -300,7 +321,7 @@ export default function AdminFinancePage() {
           ) : <p className="finance-empty">Belum ada saldo seller yang tersedia untuk dicairkan.</p>}
         </section>
 
-        <section className="finance-section">
+        <section className="finance-section finance-payout-section">
           <div className="finance-section-heading">
             <div>
               <h2>Riwayat dan persetujuan payout</h2>

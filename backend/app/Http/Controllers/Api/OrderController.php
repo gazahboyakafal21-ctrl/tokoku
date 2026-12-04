@@ -8,9 +8,10 @@ use App\Models\Listing;
 use App\Models\ListingVariant;
 use App\Models\Order;
 use App\Models\Payment;
-use App\Models\PlatformSetting;
+use App\Models\PaymentGatewayConfig;
 use App\Models\PaymentWebhookEvent;
 use App\Models\PlatformCommission;
+use App\Models\PlatformSetting;
 use App\Models\Refund;
 use App\Models\SellerOrder;
 use App\Models\SellerOrderStatusHistory;
@@ -87,11 +88,11 @@ class OrderController extends Controller
             'voucher_claim_id' => ['nullable', 'integer', 'min:1'],
         ]);
 
-        $midtransFlag = PlatformSetting::query()
-            ->where('setting_key', 'midtrans_checkout_enabled')
-            ->first()?->setting_value ?? [];
-        $midtransEnabled = is_array($midtransFlag)
-            && ($midtransFlag['enabled'] ?? false) === true;
+        $midtransGateway = PaymentGatewayConfig::query()
+            ->where('provider', 'midtrans')
+            ->where('is_active', true)
+            ->first();
+        $midtransEnabled = $midtransGateway !== null;
 
         $paymentMethod = $validated['payment_method']
             ?? ($midtransEnabled ? 'midtrans' : 'manual_transfer');
@@ -524,6 +525,7 @@ class OrderController extends Controller
                 'message' => 'Pesanan berhasil dibuat. Selesaikan pembayaran melalui Midtrans.',
                 'order' => $order->load(['sellerOrders.items', 'payments']),
                 'payment_url' => $redirectUrl,
+                'payment_page_url' => '/payment/'.$order->id,
             ], 201);
         }
 

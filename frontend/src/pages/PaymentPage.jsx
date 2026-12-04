@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import {
   ArrowLeft, CheckCircle2, Clock, Copy, CreditCard, Landmark,
-  QrCode, ShieldCheck, Smartphone, Store, Upload, RefreshCw,
+  ShieldCheck, Upload, RefreshCw,
   AlertCircle,
 } from 'lucide-react'
 import api from '../lib/api'
@@ -70,14 +70,31 @@ function PaymentPage() {
     }
   }, [fetchData, applyData])
 
-  const payment = useMemo(() => (
-    [...(order?.payments || [])].reverse()
-      .find((item) => item.provider === 'manual_transfer')
-  ), [order])
+  const payment = useMemo(() => {
+    const payments = [...(order?.payments || [])].reverse()
+    return payments.find((item) => item.status === 'pending') || payments[0]
+  }, [order])
 
   const proofs = payment?.transfer_proofs || []
   const pendingProof = proofs.some((proof) => proof.status === 'pending')
   const expired = payment?.expired_at && new Date(payment.expired_at) <= new Date()
+  const isMidtrans = payment?.provider === 'midtrans'
+  const paymentUrl = (() => {
+    if (!isMidtrans || typeof order?.payment_url !== 'string') return null
+
+    try {
+      const url = new URL(order.payment_url)
+      const trustedHost = ['app.midtrans.com', 'app.sandbox.midtrans.com'].includes(url.hostname)
+      return url.protocol === 'https:'
+        && trustedHost
+        && url.pathname.startsWith('/snap/')
+        && url.pathname.length > '/snap/'.length
+        ? url.toString()
+        : null
+    } catch {
+      return null
+    }
+  })()
   const canUpload = order?.status === 'pending'
     && order?.payment_status === 'pending'
     && payment?.status === 'pending'
@@ -154,7 +171,9 @@ function PaymentPage() {
         <section className="payment-page-title">
           <span className="payment-eyebrow">PEMBAYARAN PESANAN</span>
           <h1>Selesaikan pembayaranmu</h1>
-          <p>Transfer ke rekening resmi SiTOKO, lalu unggah bukti pembayaran untuk diverifikasi admin.</p>
+          <p>{isMidtrans
+            ? 'Periksa rincian pesanan di SiTOKO, lalu lanjutkan pembayaran melalui Midtrans.'
+            : 'Transfer ke rekening resmi SiTOKO, lalu unggah bukti pembayaran untuk diverifikasi admin.'}</p>
         </section>
 
         {notice && <div className="payment-alert success"><CheckCircle2 size={18} /> {notice}</div>}
@@ -181,45 +200,53 @@ function PaymentPage() {
           <div className="payment-section-title">
             <div>
               <span className="payment-eyebrow">METODE PEMBAYARAN</span>
-              <h2>Pilih metode pembayaran</h2>
+              <h2>{isMidtrans ? 'Midtrans' : 'Transfer Bank Manual'}</h2>
             </div>
-            <span className="payment-live-tag"><span /> Tersedia sekarang</span>
+            <span className="payment-live-tag"><span /> Pembayaran aman</span>
           </div>
 
           <div className="payment-method-grid">
             <div className="payment-method-card active">
-              <div className="payment-method-icon"><Landmark size={23} /></div>
+              <div className="payment-method-icon">{isMidtrans ? <CreditCard size={23} /> : <Landmark size={23} />}</div>
               <div>
-                <strong>Transfer Bank Manual</strong>
-                <p>Transfer langsung ke rekening resmi SiTOKO</p>
+                <strong>{isMidtrans ? 'Pembayaran melalui Midtrans' : 'Transfer Bank Manual'}</strong>
+                <p>{isMidtrans ? 'Pilih metode pembayaran yang tersedia di Midtrans' : 'Transfer langsung ke rekening resmi SiTOKO'}</p>
               </div>
               <CheckCircle2 size={20} className="payment-method-check" />
-              <span className="payment-method-label">AKTIF</span>
-            </div>
-
-            <div className="payment-method-card coming">
-              <div className="payment-method-icon"><QrCode size={23} /></div>
-              <div><strong>QRIS</strong><p>Pembayaran melalui pemindaian kode QR</p></div>
-              <span className="coming-overlay">SEGERA HADIR</span>
-            </div>
-            <div className="payment-method-card coming">
-              <div className="payment-method-icon"><Smartphone size={23} /></div>
-              <div><strong>E-Wallet</strong><p>Dompet digital pilihanmu</p></div>
-              <span className="coming-overlay">SEGERA HADIR</span>
-            </div>
-            <div className="payment-method-card coming">
-              <div className="payment-method-icon"><CreditCard size={23} /></div>
-              <div><strong>Kartu Kredit / Debit</strong><p>Pembayaran kartu secara online</p></div>
-              <span className="coming-overlay">SEGERA HADIR</span>
-            </div>
-            <div className="payment-method-card coming">
-              <div className="payment-method-icon"><Store size={23} /></div>
-              <div><strong>Virtual Account / Retail</strong><p>Metode pembayaran otomatis</p></div>
-              <span className="coming-overlay">SEGERA HADIR</span>
+              <span className="payment-method-label">DIPILIH</span>
             </div>
           </div>
         </section>
 
+        {isMidtrans ? (
+          <section className="payment-midtrans-card">
+            {order.payment_status === 'paid' ? (
+              <div className="payment-proof-state success">
+                <CheckCircle2 size={25} />
+                <strong>Pembayaran telah dikonfirmasi</strong>
+                <p>Terima kasih. Pembayaran pesanan ini sudah diterima SiTOKO.</p>
+              </div>
+            ) : paymentUrl && !expired ? (
+              <>
+                <span className="payment-eyebrow">PEMBAYARAN MIDTRANS</span>
+                <h2>Lanjutkan pembayaran</h2>
+                <p>Rincian pesanan tetap tersimpan di SiTOKO. Midtrans akan memproses pembayaran secara aman.</p>
+                <a className="payment-submit-button" href={paymentUrl}>
+                  Bayar melalui Midtrans <CreditCard size={17} />
+                </a>
+                <p className="payment-review-note">Setelah membayar, kembali ke halaman ini dan perbarui status pesanan.</p>
+              </>
+            ) : (
+              <div className="payment-proof-state">
+                <AlertCircle size={25} />
+                <strong>{expired ? 'Batas waktu pembayaran berakhir' : 'Link pembayaran tidak tersedia'}</strong>
+                <p>{expired
+                  ? 'Hubungi admin untuk bantuan pembayaran.'
+                  : 'Perbarui status atau hubungi admin jika pembayaran belum dapat dilanjutkan.'}</p>
+              </div>
+            )}
+          </section>
+        ) : (
         <section className="payment-transfer-layout">
           <div className="payment-bank-card">
             <span className="payment-eyebrow">REKENING RESMI SITOKO</span>
@@ -314,10 +341,13 @@ function PaymentPage() {
             )}
           </div>
         </section>
+        )}
 
         <footer className="payment-page-footer">
           <ShieldCheck size={17} />
-          Bukti transfer hanya dapat dilihat oleh admin SiTOKO dan tidak otomatis mengonfirmasi pembayaran.
+          {isMidtrans
+            ? 'Status pembayaran Midtrans diperbarui otomatis setelah SiTOKO menerima konfirmasi.'
+            : 'Bukti transfer hanya dapat dilihat oleh admin SiTOKO dan tidak otomatis mengonfirmasi pembayaran.'}
           <button type="button" onClick={loadData}><RefreshCw size={15} /> Perbarui status</button>
         </footer>
       </div>
