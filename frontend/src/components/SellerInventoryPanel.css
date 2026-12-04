@@ -366,6 +366,7 @@
 }
 
 .seller-service-delivery {
+  display: grid;
   gap: 7px;
   margin: 8px 0;
   padding: 10px;
@@ -384,6 +385,24 @@
 .seller-service-delivery input[type="file"] {
   max-width: 100%;
   font-size: 10px;
+}
+
+.seller-deliverable-picker {
+  display: grid;
+  gap: 5px;
+  color: #58667e;
+  font-size: 11px;
+}
+
+.seller-orders-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.seller-orders-heading button {
+  min-height: 34px;
 }
 
 .seller-orders {
@@ -422,7 +441,8 @@
 @media (max-width: 600px) {
   .seller-inventory-toolbar,
   .seller-listings article,
-  .seller-orders article {
+  .seller-orders article,
+  .seller-orders-heading {
     align-items: flex-start;
   }
 
@@ -430,6 +450,10 @@
   .seller-listings article,
   .seller-orders article {
     display: grid;
+  }
+
+  .seller-orders-heading {
+    display: flex;
   }
 
   .seller-inventory-toolbar > div,

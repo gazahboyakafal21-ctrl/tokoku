@@ -756,7 +756,12 @@ export default function SellerInventoryPanel({ shop }) {
       )}
 
       <section className="seller-orders">
-        <h3>Pesanan masuk</h3>
+        <div className="seller-orders-heading">
+          <h3>Pesanan masuk</h3>
+          <button type="button" onClick={loadData} disabled={loading}>
+            <RefreshCw size={14} /> Perbarui pesanan
+          </button>
+        </div>
         {orders.length === 0 ? (
           <p>Belum ada pesanan.</p>
         ) : (
@@ -786,42 +791,66 @@ export default function SellerInventoryPanel({ shop }) {
                     )
                     return (
                       <div className="seller-service-delivery" key={`delivery-${serviceOrder.id}`}>
-                        <strong>{item.listing_title} · {serviceOrder.status === 'delivered' ? 'Hasil menunggu pelunasan' : 'Pengerjaan layanan'}</strong>
+                        <strong>
+                          {item.listing_title} · {
+                            finalPaid
+                              ? 'Pelunasan diterima'
+                              : serviceOrder.status === 'delivered'
+                                ? 'Hasil menunggu pelunasan'
+                                : dpPaid
+                                  ? 'Sedang dikerjakan'
+                                  : 'Menunggu pembayaran DP'
+                          }
+                        </strong>
                         <small>
-                          DP {Number(serviceOrder.dp_percentage)}% dibayar · Sisa Rp
+                          DP {Number(serviceOrder.dp_percentage)}%{dpPaid ? ' dibayar' : ' belum dibayar'} · Sisa Rp
                           {Number(serviceOrder.remaining_amount).toLocaleString('id-ID')}
                         </small>
                         {serviceOrder.deliverables?.length > 0 && (
                           <small>{serviceOrder.deliverables.length} file hasil diunggah</small>
                         )}
-                        {dpPaid && !finalPaid && (
+                        {dpPaid && !finalPaid && order.status === 'processing' && (
                           <div>
-                            <input
-                              type="file"
-                              accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.txt,.rtf,.odt,.ods,.odp,.csv,.jpg,.jpeg,.png,.webp"
-                              onChange={(event) => setDeliverableFiles((current) => ({
-                                ...current,
-                                [serviceOrder.id]: event.target.files?.[0] || null,
-                              }))}
-                            />
+                            <label className="seller-deliverable-picker">
+                              <span>Pilih file hasil untuk customer</span>
+                              <input
+                                type="file"
+                                accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.txt,.rtf,.odt,.ods,.odp,.csv,.jpg,.jpeg,.png,.webp"
+                                aria-label={`Pilih file hasil ${item.listing_title}`}
+                                onChange={(event) => setDeliverableFiles((current) => ({
+                                  ...current,
+                                  [serviceOrder.id]: event.target.files?.[0] || null,
+                                }))}
+                              />
+                            </label>
                             <button
                               type="button"
                               onClick={() => uploadServiceDeliverable(serviceOrder)}
                               disabled={uploadingServiceOrderId === serviceOrder.id}
                             >
+                              <Upload size={14} />
                               {uploadingServiceOrderId === serviceOrder.id
                                 ? 'Mengunggah...'
                                 : serviceOrder.deliverables?.length ? 'Unggah revisi hasil' : 'Unggah hasil layanan'}
                             </button>
                           </div>
                         )}
+                        {dpPaid && !finalPaid && order.status === 'pending' && (
+                          <small>DP sudah diterima. Pilih “Proses pesanan” untuk mulai mengerjakan dan mengunggah hasil.</small>
+                        )}
+                        {dpPaid && !finalPaid && order.status === 'processing' && (
+                          <small>Customer dapat melunasi sisa setelah hasil diunggah; file baru dapat diunduh setelah lunas.</small>
+                        )}
                       </div>
                     )
                   })}
               </div>
               <span className={`listing-status ${order.status}`}>{order.status}</span>
-              {order.status === 'pending' && (
+              {order.status === 'pending' && ['paid', 'partially_paid'].includes(order.order?.payment_status) && (
                 <button type="button" onClick={() => updateOrderStatus(order, 'processing')}>Proses pesanan</button>
+              )}
+              {order.status === 'pending' && !['paid', 'partially_paid'].includes(order.order?.payment_status) && (
+                <small>Menunggu pembayaran customer sebelum pesanan dapat diproses.</small>
               )}
               {order.status === 'processing' && (
                 order.items?.some((item) => item.listing_type === 'product')

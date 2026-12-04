@@ -75,6 +75,11 @@ function PaymentPage() {
     const payments = [...(order?.payments || [])].reverse()
     return payments.find((item) => item.status === 'pending') || payments[0]
   }, [order])
+  const paidAmount = (order?.payments || [])
+    .filter((item) => item.status === 'paid')
+    .reduce((total, item) => total + Number(item.amount || 0), 0)
+  const orderTotal = Number(order?.grand_total || 0)
+  const remainingAmount = Math.max(orderTotal - paidAmount, 0)
 
   const proofs = payment?.transfer_proofs || []
   const pendingProof = proofs.some((proof) => proof.status === 'pending')
@@ -206,9 +211,21 @@ function PaymentPage() {
             <strong>{order.order_number}</strong>
           </div>
           <div>
-            <span>Total pembayaran</span>
+            <span>Tagihan saat ini</span>
             <strong className="payment-total">{formatPrice(payment?.amount ?? order.grand_total)}</strong>
             <small>{payment?.service_milestone_id ? 'Pelunasan layanan' : order.payment_status === 'partially_paid' ? 'Pembayaran awal / DP' : 'Tagihan saat ini'}</small>
+          </div>
+          <div>
+            <span>Total pesanan</span>
+            <strong>{formatPrice(orderTotal)}</strong>
+          </div>
+          <div>
+            <span>Sudah dibayar</span>
+            <strong>{formatPrice(paidAmount)}</strong>
+          </div>
+          <div>
+            <span>Sisa pembayaran</span>
+            <strong>{formatPrice(remainingAmount)}</strong>
           </div>
           <div>
             <span>Status pembayaran</span>
@@ -309,14 +326,14 @@ function PaymentPage() {
             {order.payment_status === 'paid' ? (
               <div className="payment-proof-state success">
                 <CheckCircle2 size={25} />
-                <strong>Seluruh pembayaran telah dikonfirmasi</strong>
-                <p>Terima kasih. Pesanan ini sudah lunas.</p>
+                <strong>Pembayaran lunas {formatPrice(paidAmount)}</strong>
+                <p>Total pesanan {formatPrice(orderTotal)} · Sisa pembayaran {formatPrice(remainingAmount)}.</p>
               </div>
             ) : payment?.status === 'paid' ? (
               <div className="payment-proof-state success">
                 <CheckCircle2 size={25} />
-                <strong>DP telah dikonfirmasi</strong>
-                <p>Pesanan belum lunas. Bayar sisa tagihan setelah seller mengunggah hasil layanan.</p>
+                <strong>Pembayaran {formatPrice(payment.amount)} berhasil dikonfirmasi</strong>
+                <p>Sudah dibayar {formatPrice(paidAmount)} dari {formatPrice(orderTotal)}. Sisa pembayaran {formatPrice(remainingAmount)}; pesanan belum lunas.</p>
               </div>
             ) : paymentUrl && !expired ? (
               <>
@@ -382,14 +399,14 @@ function PaymentPage() {
             {order.payment_status === 'paid' ? (
               <div className="payment-proof-state success">
                 <CheckCircle2 size={25} />
-                <strong>Pembayaran telah dikonfirmasi</strong>
-                <p>Terima kasih. Pembayaran pesanan ini sudah diterima SiTOKO.</p>
+                <strong>Pembayaran lunas {formatPrice(paidAmount)}</strong>
+                <p>Total pesanan {formatPrice(orderTotal)} · Sisa pembayaran {formatPrice(remainingAmount)}.</p>
               </div>
             ) : payment?.status === 'paid' ? (
               <div className="payment-proof-state success">
                 <CheckCircle2 size={25} />
-                <strong>DP telah dikonfirmasi</strong>
-                <p>Pelunasan dilakukan setelah seller menyelesaikan dan mengunggah hasil layanan.</p>
+                <strong>Pembayaran {formatPrice(payment.amount)} berhasil dikonfirmasi</strong>
+                <p>Sudah dibayar {formatPrice(paidAmount)} dari {formatPrice(orderTotal)}. Sisa pembayaran {formatPrice(remainingAmount)}; file layanan hanya tersedia setelah pelunasan.</p>
               </div>
             ) : pendingProof ? (
               <div className="payment-proof-state">

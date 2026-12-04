@@ -337,6 +337,26 @@ class ManualTransferPaymentTest extends TestCase
         $this->assertSame('paid', $dp->fresh()->payment_status);
         $this->assertSame('pending', $final->fresh()->payment_status);
         $this->assertSame('in_progress', $serviceOrder->fresh()->status);
+        $paidAmount = (int) $order->payments()->where('status', 'paid')->sum('amount');
+        $this->assertSame(50000, $paidAmount);
+        $this->assertSame(50000, (int) $order->grand_total - $paidAmount);
+
+        $this->actingAs($buyer, 'sanctum')
+            ->postJson("/api/service-orders/{$serviceOrder->id}/final-payment")
+            ->assertStatus(409);
+
+        $this->actingAs($seller, 'sanctum')
+            ->putJson("/api/seller/orders/{$sellerOrder->id}/status", ['status' => 'processing'])
+            ->assertOk()
+            ->assertJsonPath('order.status', 'processing');
+
+        $this->actingAs($seller, 'sanctum')
+            ->getJson('/api/seller/orders')
+            ->assertOk()
+            ->assertJsonPath('data.0.items.0.service_order.status', 'in_progress')
+            ->assertJsonPath('data.0.items.0.service_order.milestones.0.payment_status', 'paid');
+
+        $this->assertSame('partially_paid', $order->fresh()->payment_status);
 
         $deliverableResponse = $this->actingAs($seller, 'sanctum')
             ->post('/api/seller/service-orders/'.$serviceOrder->id.'/deliverables', [
@@ -372,6 +392,7 @@ class ManualTransferPaymentTest extends TestCase
             ->assertOk();
 
         $this->assertSame('paid', $order->fresh()->payment_status);
+        $this->assertSame(100000, (int) $order->payments()->where('status', 'paid')->sum('amount'));
         $this->assertSame('paid', $final->fresh()->payment_status);
         $this->assertSame('completed', $serviceOrder->fresh()->status);
         $this->assertSame('completed', $sellerOrder->fresh()->status);

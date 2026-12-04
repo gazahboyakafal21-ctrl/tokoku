@@ -33,6 +33,16 @@ function formatPrice(amount) {
   return `Rp${Number(amount || 0).toLocaleString('id-ID')}`
 }
 
+function getPaidAmount(order) {
+  return (order.payments || [])
+    .filter((payment) => payment.status === 'paid')
+    .reduce((total, payment) => total + Number(payment.amount || 0), 0)
+}
+
+function getRemainingAmount(order) {
+  return Math.max(Number(order.grand_total || 0) - getPaidAmount(order), 0)
+}
+
 function formatDate(value) {
   if (!value) return 'Tanggal tidak tersedia'
   return new Date(value).toLocaleDateString('id-ID', {
@@ -285,6 +295,16 @@ export default function OrdersPage() {
                                 {' '}{item.service_order.milestones?.find((milestone) => milestone.milestone_type === 'dp')?.payment_status === 'paid' ? 'dibayar' : 'menunggu'}
                                 {' · '}Pelunasan: {item.service_order.milestones?.find((milestone) => milestone.milestone_type === 'final')?.payment_status === 'paid' ? 'lunas' : formatPrice(item.service_order.remaining_amount)}
                               </span>
+                              {item.service_order.status === 'in_progress' && (
+                                <span>
+                                  Toko sedang mengerjakan pesanan. Sisa layanan dibayar setelah hasil diunggah, sebelum file dapat diunduh.
+                                </span>
+                              )}
+                              {item.service_order.status === 'delivered' && (
+                                <span>
+                                  Hasil sudah diunggah. Lunasi {formatPrice(item.service_order.remaining_amount)} untuk membuka unduhan file.
+                                </span>
+                              )}
                               {item.service_order.deliverables?.map((deliverable) => (
                                 deliverable.status === 'released' ? (
                                   <button
@@ -299,7 +319,7 @@ export default function OrdersPage() {
                                       : `Unduh ${deliverable.original_filename}`}
                                   </button>
                                 ) : (
-                                  <span key={deliverable.id}>Hasil siap setelah pelunasan.</span>
+                                  <span key={deliverable.id}>File terkunci sampai pelunasan dikonfirmasi.</span>
                                 )
                               ))}
                               {item.service_order.status === 'delivered'
@@ -325,7 +345,7 @@ export default function OrdersPage() {
                         {order.payment_status === 'paid'
                           ? 'Lunas'
                           : order.payment_status === 'partially_paid'
-                            ? 'DP dibayar · menunggu pelunasan'
+                            ? `Dibayar ${formatPrice(getPaidAmount(order))} · sisa ${formatPrice(getRemainingAmount(order))}`
                           : order.payment_status === 'pending'
                             ? 'Menunggu'
                             : order.payment_status === 'failed'
