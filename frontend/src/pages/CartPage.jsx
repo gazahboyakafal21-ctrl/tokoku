@@ -486,7 +486,8 @@ function CartPage() {
     }
   }
 
-  const propertySurvey = propertySurveyState?.listingId === directListing?.id
+  const propertySurvey = directListing?.id != null
+    && propertySurveyState?.listingId === directListing.id
     ? propertySurveyState.surveys?.find((survey) => String(survey.id) === String(propertySurveyId))
     : null
   const isPropertySurveyEligible = checkoutType === 'property_booking_fee'
