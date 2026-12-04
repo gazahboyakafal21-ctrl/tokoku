@@ -17,12 +17,12 @@ If you are developing a production application, we recommend using TypeScript wi
 
 ## Production di `public_html`
 
-Frontend production disajikan sebagai file statis di root `public_html`, sedangkan API dan file upload tetap dilayani oleh backend EthioDeploy.
+Frontend production dibangun ke `backend/public/marketplace` dan asetnya disajikan dari URL `/marketplace/`, sedangkan route SPA dan API tetap dilayani oleh backend EthioDeploy.
 
 1. Pastikan `.env.production` mengatur `VITE_API_BASE_URL` ke URL API production yang berakhiran `/api`.
 2. Dari folder `frontend`, jalankan `npm run build`. Vite menaruh hasil build di `backend/public/marketplace`.
 3. Buat ZIP dari **isi** folder `backend/public/marketplace`, termasuk file tersembunyi `.htaccess`.
-4. Unggah ZIP lalu ekstrak langsung ke root `public_html` (`index.html` harus berada langsung di `public_html`, bukan di subfolder).
+4. Unggah ZIP lalu ekstrak ke folder `public_html/marketplace` (`index.html` harus berada langsung di folder `marketplace`).
 5. Pastikan `FRONTEND_URL` pada backend sama persis dengan origin website frontend, termasuk protokol dan subdomain, agar CORS mengizinkan permintaan API.
 
-Aturan `.htaccess` pada paket mengirim URL aplikasi yang bukan file/folder ke `index.html`, sehingga rute React tetap bisa dibuka langsung atau dimuat ulang. Permintaan API tidak diarahkan ke frontend karena API memakai host backend tersendiri.
+Backend mengirim URL aplikasi yang bukan file/folder ke `marketplace/index.html`, sehingga rute React tetap bisa dibuka langsung atau dimuat ulang. File JavaScript dan CSS dimuat dari `/marketplace/assets/`. Permintaan API tidak diarahkan ke frontend karena API memakai host backend tersendiri.
