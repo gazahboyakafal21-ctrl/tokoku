@@ -474,17 +474,53 @@
   border-top: 1px solid #edf0f5;
 }
 
-.seller-orders article {
+.seller-orders-list {
   display: grid;
-  grid-template-columns: 1fr auto auto;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 0;
-  border-bottom: 1px solid #edf0f5;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
 }
 
-.seller-orders article > div {
+.seller-orders article {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid #e7ebf3;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.seller-orders article > div.seller-order-details {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  min-width: 0;
+}
+
+.seller-order-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.seller-order-meta strong {
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+
+.seller-order-meta span {
+  text-align: right;
+}
+
+.seller-orders article > div.seller-order-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
 }
 
 .seller-orders article span {
@@ -501,14 +537,28 @@
   padding: 0 10px;
 }
 
+.seller-orders .seller-order-delete {
+  border-color: #f0caca;
+  color: #a63c3c;
+}
+
+.seller-orders .seller-order-delete:hover {
+  border-color: #df9c9c;
+  color: #8d2929;
+}
+
 .seller-shipment-form {
   display: grid;
-  grid-column: 1 / -1;
-  gap: 9px;
-  padding: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px;
   border: 1px solid #e5eaf2;
   border-radius: 10px;
   background: #f9fbfe;
+}
+
+.seller-shipment-form button {
+  grid-column: 1 / -1;
 }
 
 .seller-shipment-form label {
@@ -558,7 +608,6 @@
 @media (max-width: 600px) {
   .seller-inventory-toolbar,
   .seller-listings article,
-  .seller-orders article,
   .seller-orders-heading {
     align-items: flex-start;
   }
@@ -574,9 +623,20 @@
   }
 
   .seller-inventory-toolbar > div,
-  .seller-listing-actions,
-  .seller-orders article {
+  .seller-listing-actions {
     width: 100%;
+  }
+
+  .seller-orders-list {
+    grid-template-columns: 1fr;
+  }
+
+  .seller-shipment-form {
+    grid-template-columns: 1fr;
+  }
+
+  .seller-shipment-form button {
+    grid-column: auto;
   }
 
   .seller-service-dp {

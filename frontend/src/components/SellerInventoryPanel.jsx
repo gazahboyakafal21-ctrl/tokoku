@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { LoaderCircle, Package, Pencil, Plus, Printer, RefreshCw, Trash2, Upload } from 'lucide-react'
 import api from '../lib/api'
+import { useFeedback } from './FeedbackContext.js'
 import './SellerInventoryPanel.css'
 
 const LOW_STOCK_THRESHOLD = 5
@@ -39,11 +40,13 @@ const emptyForm = {
 }
 
 export default function SellerInventoryPanel({ shop }) {
+  const { confirmAction } = useFeedback()
   const [categories, setCategories] = useState([])
   const [listings, setListings] = useState([])
   const [orders, setOrders] = useState([])
   const [shipmentDrafts, setShipmentDrafts] = useState({})
   const [printingOrderId, setPrintingOrderId] = useState(null)
+  const [deletingOrderId, setDeletingOrderId] = useState(null)
   const [serviceDpValues, setServiceDpValues] = useState({})
   const [deliverableFiles, setDeliverableFiles] = useState({})
   const [uploadingServiceOrderId, setUploadingServiceOrderId] = useState(null)
@@ -391,6 +394,29 @@ export default function SellerInventoryPanel({ shop }) {
       await loadData()
     } catch (err) {
       setError(err.response?.data?.message || 'Status pesanan gagal diperbarui.')
+    }
+  }
+
+  const deleteOrderHistory = async (order) => {
+    const confirmed = await confirmAction({
+      title: 'Hapus riwayat pesanan?',
+      message: 'Pesanan ini akan disembunyikan dari daftar toko. Data transaksi tetap tersimpan.',
+      confirmText: 'Hapus riwayat',
+      danger: true,
+    })
+    if (!confirmed) return
+
+    setError('')
+    setNotice('')
+    setDeletingOrderId(order.id)
+    try {
+      await api.delete(`/seller/orders/${order.id}`)
+      setNotice('Riwayat pesanan berhasil dihapus.')
+      await loadData()
+    } catch (err) {
+      setError(err.response?.data?.message || 'Riwayat pesanan gagal dihapus.')
+    } finally {
+      setDeletingOrderId(null)
     }
   }
 
@@ -933,11 +959,14 @@ export default function SellerInventoryPanel({ shop }) {
         {orders.length === 0 ? (
           <p>Belum ada pesanan.</p>
         ) : (
-          orders.map((order) => (
+          <div className="seller-orders-list">
+            {orders.map((order) => (
             <article key={order.id}>
-              <div>
-                <strong>{order.seller_order_number}</strong>
-                <span>{order.order?.user?.name || 'Pembeli'}</span>
+              <div className="seller-order-details">
+                <div className="seller-order-meta">
+                  <strong>{order.seller_order_number}</strong>
+                  <span>{order.order?.user?.name || 'Pembeli'}</span>
+                </div>
                 {order.items?.map((item) => {
                   const variantDetails = Object.entries(item.attributes || {})
                     .filter(([key]) => key !== 'variant_id')
@@ -1025,21 +1054,38 @@ export default function SellerInventoryPanel({ shop }) {
                     )
                   })}
               </div>
-              <span className={`listing-status ${order.status}`}>{order.status}</span>
-              <button type="button" onClick={() => printReceipt(order)}>
-                <Printer size={14} /> Cetak struk
-              </button>
-              {order.status === 'pending' && (
-                ['paid', 'partially_paid'].includes(order.order?.payment_status)
-                || order.order?.payments?.some((payment) => payment.provider === 'cod')
-              ) && (
-                <button type="button" onClick={() => updateOrderStatus(order, 'processing')}>Proses pesanan</button>
-              )}
-              {order.status === 'pending'
-                && !['paid', 'partially_paid'].includes(order.order?.payment_status)
-                && !order.order?.payments?.some((payment) => payment.provider === 'cod') && (
-                  <small>Menunggu pembayaran customer sebelum pesanan dapat diproses.</small>
-              )}
+              <div className="seller-order-actions">
+                <span className={`listing-status ${order.status}`}>{order.status}</span>
+                <button type="button" onClick={() => printReceipt(order)}>
+                  <Printer size={14} /> Cetak struk
+                </button>
+                {order.status === 'pending' && (
+                  ['paid', 'partially_paid'].includes(order.order?.payment_status)
+                  || order.order?.payments?.some((payment) => payment.provider === 'cod')
+                ) && (
+                  <button type="button" onClick={() => updateOrderStatus(order, 'processing')}>Proses pesanan</button>
+                )}
+                {order.status === 'pending'
+                  && !['paid', 'partially_paid'].includes(order.order?.payment_status)
+                  && !order.order?.payments?.some((payment) => payment.provider === 'cod') && (
+                    <small>Menunggu pembayaran customer sebelum pesanan dapat diproses.</small>
+                )}
+                {order.status === 'shipped' && order.items?.some((item) => item.listing_type === 'product') && (
+                  <button type="button" onClick={() => updateOrderStatus(order, 'completed')}>Selesaikan</button>
+                )}
+                {['pending', 'cancelled'].includes(order.status) && (
+                  <button
+                    type="button"
+                    className="seller-order-delete"
+                    onClick={() => deleteOrderHistory(order)}
+                    disabled={deletingOrderId === order.id}
+                    aria-label={`Hapus riwayat pesanan ${order.seller_order_number}`}
+                  >
+                    <Trash2 size={14} />
+                    {deletingOrderId === order.id ? 'Menghapus...' : 'Hapus riwayat'}
+                  </button>
+                )}
+              </div>
               {order.status === 'processing' && (
                 order.items?.some((item) => item.listing_type === 'product')
                   ? (
@@ -1083,9 +1129,6 @@ export default function SellerInventoryPanel({ shop }) {
                   )
                   : <small>Unggah hasil layanan untuk menunggu pelunasan customer.</small>
               )}
-              {order.status === 'shipped' && order.items?.some((item) => item.listing_type === 'product') && (
-                <button type="button" onClick={() => updateOrderStatus(order, 'completed')}>Selesaikan</button>
-              )}
               <div className={`seller-print-receipt ${printingOrderId === order.id ? 'is-target' : ''}`}>
                 <h1>Struk Pesanan SiTOKO</h1>
                 <p>Nomor pesanan: {order.seller_order_number}</p>
@@ -1105,7 +1148,8 @@ export default function SellerInventoryPanel({ shop }) {
                 <p>Nomor resi: {order.shipments?.[0]?.tracking_number || '-'}</p>
               </div>
             </article>
-          ))
+            ))}
+          </div>
         )}
       </section>
     </div>

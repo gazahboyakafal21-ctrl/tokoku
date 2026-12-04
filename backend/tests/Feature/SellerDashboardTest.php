@@ -204,4 +204,48 @@ class SellerDashboardTest extends TestCase
             ->getJson('/api/seller/insights')
             ->assertForbidden();
     }
+
+    public function test_seller_can_hide_only_pending_or_cancelled_orders_from_their_order_history(): void
+    {
+        [$owner, $shop] = $this->createSeller();
+        [, $otherShop] = $this->createSeller();
+        $buyer = User::factory()->create();
+        $pendingOrderId = $this->createSellerOrder($buyer, $shop, 'pending', 25000);
+        $cancelledOrderId = $this->createSellerOrder($buyer, $shop, 'cancelled', 30000);
+        $processingOrderId = $this->createSellerOrder($buyer, $shop, 'processing', 40000);
+        $otherShopOrderId = $this->createSellerOrder($buyer, $otherShop, 'pending', 50000);
+
+        $this->actingAs($owner, 'sanctum')
+            ->deleteJson("/api/seller/orders/{$pendingOrderId}")
+            ->assertOk()
+            ->assertJsonPath('message', 'Riwayat pesanan berhasil dihapus.');
+
+        $this->actingAs($owner, 'sanctum')
+            ->deleteJson("/api/seller/orders/{$cancelledOrderId}")
+            ->assertOk();
+
+        $this->actingAs($owner, 'sanctum')
+            ->deleteJson("/api/seller/orders/{$processingOrderId}")
+            ->assertUnprocessable();
+
+        $this->actingAs($owner, 'sanctum')
+            ->deleteJson("/api/seller/orders/{$otherShopOrderId}")
+            ->assertNotFound();
+
+        $this->assertDatabaseHas('seller_orders', [
+            'id' => $pendingOrderId,
+        ]);
+        $this->assertNotNull(DB::table('seller_orders')->where('id', $pendingOrderId)->value('seller_hidden_at'));
+        $this->assertNotNull(DB::table('seller_orders')->where('id', $cancelledOrderId)->value('seller_hidden_at'));
+
+        $response = $this->actingAs($owner, 'sanctum')
+            ->getJson('/api/seller/orders')
+            ->assertOk();
+
+        $visibleOrderIds = collect($response->json('data'))->pluck('id')->all();
+        $this->assertNotContains($pendingOrderId, $visibleOrderIds);
+        $this->assertNotContains($cancelledOrderId, $visibleOrderIds);
+        $this->assertContains($processingOrderId, $visibleOrderIds);
+        $this->assertArrayNotHasKey('seller_hidden_at', $response->json('data.0'));
+    }
 }

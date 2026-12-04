@@ -161,6 +161,7 @@ Route::middleware(['auth:sanctum', 'account.active'])->group(function () {
         Route::post('/seller/listings', [SellerListingController::class, 'store'])->middleware('throttle:10,1');
         Route::put('/seller/listings/{listingId}', [SellerListingController::class, 'update']);
         Route::delete('/seller/listings/{listingId}', [SellerListingController::class, 'destroy']);
+        Route::delete('/seller/orders/{sellerOrderId}', [OrderController::class, 'hideSellerOrder']);
         Route::put('/seller/orders/{sellerOrderId}/status', [OrderController::class, 'updateSellerStatus']);
     });
 

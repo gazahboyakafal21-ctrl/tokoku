@@ -10,6 +10,8 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class SellerOrder extends Model
 {
+    protected $hidden = ['seller_hidden_at'];
+
     protected $fillable = [
         'order_id',
         'shop_id',

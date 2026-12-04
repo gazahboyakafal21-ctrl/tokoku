@@ -977,6 +977,7 @@ class OrderController extends Controller
 
         $orders = SellerOrder::query()
             ->where('shop_id', $shop->id)
+            ->whereNull('seller_hidden_at')
             ->with([
                 'order.user:id,name,email',
                 'order.payments:id,order_id,provider,status',
@@ -990,6 +991,30 @@ class OrderController extends Controller
             ->paginate(20);
 
         return response()->json($orders);
+    }
+
+    public function hideSellerOrder(Request $request, int $sellerOrderId): JsonResponse
+    {
+        $shop = $request->user()->shop;
+        abort_unless($shop?->isAvailable(), 403, 'Toko tidak aktif atau sedang ditangguhkan.');
+
+        DB::transaction(function () use ($sellerOrderId, $shop) {
+            $sellerOrder = SellerOrder::query()
+                ->whereKey($sellerOrderId)
+                ->where('shop_id', $shop->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            abort_unless(
+                in_array($sellerOrder->status, ['pending', 'cancelled'], true),
+                422,
+                'Riwayat hanya dapat dihapus untuk pesanan pending atau dibatalkan.'
+            );
+
+            $sellerOrder->forceFill(['seller_hidden_at' => now()])->save();
+        });
+
+        return response()->json(['message' => 'Riwayat pesanan berhasil dihapus.']);
     }
 
     public function updateSellerStatus(
