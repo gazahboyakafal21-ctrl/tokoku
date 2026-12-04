@@ -19,9 +19,10 @@ npm ci
 npm run build
 ```
 
-The Vite build writes the deployable SPA to `backend/public/marketplace`.
-Commit that directory with frontend changes so the Laravel web fallback and
-Nginx can serve the tested build.
+The Vite build writes the deployable SPA to `backend/public/marketplace` and
+uses root-relative URLs for assets because EthioDeploy serves that directory
+at the site root. Commit that directory with frontend changes so the Laravel
+web fallback and Nginx can serve the tested build.
 
 ## About Laravel
 

@@ -7,7 +7,7 @@
 - `frontend/` is a React 19 SPA using Vite 8, React Router 7, Axios, and Tailwind CSS 4.
 - Run package and application commands from the relevant subdirectory. The repository root is not an npm or Composer package.
 - The Vite dev server uses `/api` and `/storage` proxies to `http://127.0.0.1:8000`.
-- Vite builds the SPA with base `/marketplace/` into `backend/public/marketplace`. Keep deployment assets synchronized when changing frontend behavior.
+- Vite builds the SPA with root-relative asset URLs into `backend/public/marketplace`, which EthioDeploy serves at the site root. Keep deployment assets synchronized when changing frontend behavior.
 
 ## Before changing code
 
