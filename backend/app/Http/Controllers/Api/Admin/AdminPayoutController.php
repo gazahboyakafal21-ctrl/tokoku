@@ -159,8 +159,18 @@ class AdminPayoutController extends Controller
         ], 422);
     }
 
-    public function approve(Request $request, int $withdrawalId, MidtransService $midtrans): JsonResponse
+    public function approve(
+        Request $request,
+        int $withdrawalId,
+        MidtransService $midtrans,
+        SellerWalletService $wallets
+    ): JsonResponse
     {
+        $withdrawal = WithdrawalRequest::query()->findOrFail($withdrawalId);
+        if ($withdrawal->status === 'pending') {
+            return $this->approvePendingRequest($request, $withdrawal, $midtrans, $wallets);
+        }
+
         $validated = $request->validate([
             'otp' => ['required', 'string', 'regex:/^[0-9]{4,10}$/'],
         ]);
@@ -252,6 +262,26 @@ class AdminPayoutController extends Controller
         $validated = $request->validate([
             'reason' => ['required', 'string', 'min:5', 'max:500'],
         ]);
+        $existing = WithdrawalRequest::query()->findOrFail($withdrawalId);
+        if ($existing->status === 'pending') {
+            DB::transaction(function () use ($request, $existing, $validated) {
+                $withdrawal = WithdrawalRequest::query()->lockForUpdate()->findOrFail($existing->id);
+                if ($withdrawal->status !== 'pending') {
+                    abort(409, 'Permintaan pencairan sudah diproses.');
+                }
+                $this->recordStatus($request, $withdrawal, 'pending', 'rejected', 'Ditolak admin: '.$validated['reason']);
+                $withdrawal->update([
+                    'status' => 'rejected',
+                    'processed_at' => now(),
+                    'notes' => 'Ditolak admin: '.$validated['reason'],
+                ]);
+            });
+
+            return response()->json([
+                'message' => 'Permintaan pencairan ditolak admin.',
+                'withdrawal' => $this->withdrawalData($existing->fresh(['wallet.shop.user'])),
+            ]);
+        }
         $withdrawal = $this->claimForProviderAction(
             $request,
             $withdrawalId,
@@ -286,6 +316,93 @@ class AdminPayoutController extends Controller
         $this->releaseAndFail($request, $withdrawal, $wallets, 'Payout ditolak admin: '.$validated['reason'], 'rejected');
 
         return response()->json(['message' => 'Payout ditolak dan saldo seller dikembalikan.']);
+    }
+
+    private function approvePendingRequest(
+        Request $request,
+        WithdrawalRequest $withdrawal,
+        MidtransService $midtrans,
+        SellerWalletService $wallets
+    ): JsonResponse {
+        try {
+            $gateway = $midtrans->gateway();
+            if (empty($gateway->credentials['iris_creator_key'])) {
+                return response()->json(['message' => 'Kredensial Midtrans Iris Creator belum dikonfigurasi.'], 503);
+            }
+        } catch (\RuntimeException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 503);
+        }
+
+        $withdrawal = DB::transaction(function () use ($request, $withdrawal, $wallets) {
+            $locked = WithdrawalRequest::query()->lockForUpdate()->findOrFail($withdrawal->id);
+            if ($locked->status !== 'pending') {
+                abort(409, 'Permintaan pencairan sudah diproses.');
+            }
+
+            $wallet = SellerWallet::query()->lockForUpdate()->findOrFail($locked->wallet_id);
+            $amount = (float) $locked->amount;
+            if ($amount > (float) $wallet->available_balance) {
+                abort(422, 'Saldo tersedia tidak mencukupi untuk pencairan ini.');
+            }
+
+            $this->recordStatus($request, $locked, 'pending', 'submitting', 'Admin menyetujui permintaan dan saldo dicadangkan.');
+            $locked->update(['status' => 'submitting']);
+            $wallets->debitForWithdrawal(
+                $wallet,
+                $amount,
+                'withdrawal:'.$locked->id.':debit',
+                'Saldo dicadangkan untuk pencairan '.$locked->withdrawal_number.'.'
+            );
+
+            return $locked->load('wallet.shop.user');
+        });
+
+        $destination = $withdrawal->destination_details_encrypted;
+        $sellerEmail = $withdrawal->wallet->shop->user?->email ?? '';
+
+        try {
+            $response = $midtrans->createIrisPayout([
+                'payouts' => [[
+                    'beneficiary_name' => $destination['account_holder'],
+                    'beneficiary_account' => $destination['account_number'],
+                    'beneficiary_bank' => $destination['bank_code'],
+                    'beneficiary_email' => $sellerEmail,
+                    'amount' => (string) ((int) $withdrawal->amount),
+                    'notes' => 'SiTOKO - Serba Ada '.$withdrawal->withdrawal_number,
+                ]],
+            ]);
+        } catch (ConnectionException) {
+            $this->changeStatus($request, $withdrawal, 'provider_unknown', 'Koneksi terputus; status payout perlu diperiksa di Midtrans.');
+
+            return response()->json([
+                'message' => 'Midtrans belum mengonfirmasi status payout. Saldo tetap dicadangkan.',
+            ], 502);
+        }
+
+        $providerReference = $response->json('payouts.0.reference_no');
+        if ($response->successful() && is_string($providerReference) && $providerReference !== '') {
+            $withdrawal->update(['provider_reference' => $providerReference]);
+            $this->changeStatus($request, $withdrawal, 'awaiting_approval', 'Payout dibuat di Midtrans dan menunggu persetujuan OTP.');
+
+            return response()->json([
+                'message' => 'Permintaan disetujui. Payout dibuat dan menunggu OTP persetujuan Midtrans.',
+                'withdrawal' => $this->withdrawalData($withdrawal->fresh(['wallet.shop.user'])),
+            ]);
+        }
+
+        if ($response->status() >= 500 || $response->successful()) {
+            $this->changeStatus($request, $withdrawal, 'provider_unknown', 'Respons Midtrans belum dapat dipastikan; saldo tetap dicadangkan.');
+
+            return response()->json([
+                'message' => 'Midtrans belum mengonfirmasi status payout. Saldo tetap dicadangkan.',
+            ], 502);
+        }
+
+        $this->releaseAndFail($request, $withdrawal, $wallets, 'Midtrans menolak pembuatan payout.');
+
+        return response()->json([
+            'message' => 'Midtrans menolak payout. Saldo dikembalikan ke wallet seller.',
+        ], 422);
     }
 
     private function claimForProviderAction(

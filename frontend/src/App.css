@@ -146,6 +146,7 @@
 }
 @media (max-width: 640px) {
   .container { width: min(100% - 32px, 480px); }
+  .top-strip { display: none; }
   .top-strip-right { display: none; }
   .header-main { min-height: 70px; flex-wrap: wrap; padding-top: 12px; padding-bottom: 12px; }
   .search-box { order: 3; flex-basis: 100%; max-width: none; height: 42px; }

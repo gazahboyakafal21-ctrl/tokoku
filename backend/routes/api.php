@@ -144,6 +144,8 @@ Route::middleware(['auth:sanctum', 'account.active'])->group(function () {
     Route::get('/seller/shop', [ShopController::class, 'show']);
     Route::post('/seller/shop/heartbeat', [SellerDashboardController::class, 'heartbeat'])->middleware('throttle:2,1');
     Route::get('/seller/insights', [SellerDashboardController::class, 'insights']);
+    Route::get('/seller/payouts', [SellerDashboardController::class, 'payouts']);
+    Route::post('/seller/payouts', [SellerDashboardController::class, 'requestPayout'])->middleware('throttle:5,1');
     Route::post('/seller/shop', [ShopController::class, 'store'])->middleware('throttle:5,1');
     Route::post('/seller/shop/suspension-appeals', [SuspensionAppealController::class, 'submitSuspendedShop'])
         ->middleware('throttle:3,1');

@@ -49,7 +49,16 @@ export default function ServiceDeliverablePreview({ deliverable, onClose }) {
           <button type="button" onClick={onClose} aria-label="Tutup pratinjau"><X size={19} /></button>
         </header>
         <p>Pratinjau hasil kerja. Unduhan tetap terkunci sampai pelunasan dikonfirmasi.</p>
-        <div className="deliverable-preview-content">
+        <div
+          className="deliverable-preview-content"
+          onContextMenu={(event) => event.preventDefault()}
+          onDragStart={(event) => event.preventDefault()}
+          onKeyDown={(event) => {
+            if ((event.ctrlKey || event.metaKey) && ['s', 'p'].includes(event.key.toLowerCase())) {
+              event.preventDefault()
+            }
+          }}
+        >
           {preview.status === 'loading' ? (
             <span>Memuat pratinjau...</span>
           ) : preview.status === 'error' ? (
@@ -57,7 +66,11 @@ export default function ServiceDeliverablePreview({ deliverable, onClose }) {
           ) : preview.type === 'application/pdf' ? (
             <iframe title={`Pratinjau ${deliverable.original_filename}`} src={`${preview.url}#toolbar=0&navpanes=0`} />
           ) : (
-            <img src={preview.url} alt={`Pratinjau ${deliverable.original_filename}`} />
+            <img
+              src={preview.url}
+              alt={`Pratinjau ${deliverable.original_filename}`}
+              draggable="false"
+            />
           )}
         </div>
       </section>

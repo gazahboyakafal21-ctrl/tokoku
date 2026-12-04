@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import {
   Store,
   ArrowLeft,
+  Banknote,
   Ban,
   Clock3,
   CheckCircle2,
@@ -37,6 +38,10 @@ function SellerDashboardPage() {
   const [contactMessage, setContactMessage] = useState('')
   const [savingContact, setSavingContact] = useState(false)
   const [payoutAccount, setPayoutAccount] = useState(null)
+  const [payoutRequests, setPayoutRequests] = useState([])
+  const [withdrawalAmount, setWithdrawalAmount] = useState('')
+  const [withdrawalSubmitting, setWithdrawalSubmitting] = useState(false)
+  const [withdrawalMessage, setWithdrawalMessage] = useState('')
   const [payoutForm, setPayoutForm] = useState({
     bank_code: 'bca',
     account_holder: '',
@@ -78,6 +83,42 @@ function SellerDashboardPage() {
       setInsightsLoading(false)
     }
   }, [])
+
+  const refreshPayoutRequests = useCallback(async () => {
+    try {
+      const { data } = await api.get('/seller/payouts')
+      setPayoutRequests(data.withdrawals || [])
+    } catch (error) {
+      setWithdrawalMessage(error.response?.data?.message || 'Riwayat pencairan gagal dimuat.')
+    }
+  }, [])
+
+  const submitPayoutRequest = async (event) => {
+    event.preventDefault()
+    const amount = Number(withdrawalAmount)
+    if (!Number.isInteger(amount) || amount < 1000) {
+      setWithdrawalMessage('Masukkan nominal pencairan minimal Rp1.000.')
+      return
+    }
+    if (!payoutAccount) {
+      setWithdrawalMessage('Tambahkan rekening pencairan terlebih dahulu.')
+      return
+    }
+
+    setWithdrawalSubmitting(true)
+    setWithdrawalMessage('')
+    try {
+      const { data } = await api.post('/seller/payouts', { amount })
+      setWithdrawalMessage(data.message || 'Permintaan pencairan dikirim.')
+      setWithdrawalAmount('')
+      await refreshPayoutRequests()
+      await refreshInsights()
+    } catch (requestError) {
+      setWithdrawalMessage(requestError.response?.data?.message || 'Permintaan pencairan gagal dikirim.')
+    } finally {
+      setWithdrawalSubmitting(false)
+    }
+  }
 
   useEffect(() => {
     if (!shop?.id || shop.status !== 'active' || isShopSuspended) return undefined
@@ -123,6 +164,7 @@ function SellerDashboardPage() {
         setLoading(false)
         if (data.shop.status === 'active' && !data.shop.suspended_at) {
           refreshInsights()
+          refreshPayoutRequests()
         }
       })
       .catch((err) => {
@@ -135,7 +177,7 @@ function SellerDashboardPage() {
         setError(err.response?.data?.message || 'Gagal memuat toko.')
         setLoading(false)
       })
-  }, [navigate, refreshInsights])
+  }, [navigate, refreshInsights, refreshPayoutRequests])
 
   useEffect(() => {
     if (!shop || (payoutAccount && !editingPayoutAccount) || savingPayoutAccount) {
@@ -688,6 +730,58 @@ function SellerDashboardPage() {
                             <p className="seller-insights-empty">Belum ada penjualan terbayar.</p>
                           )}
                         </div>
+
+                        <section className="seller-payout-request" aria-labelledby="seller-payout-title">
+                          <div className="seller-payout-request-heading">
+                            <div>
+                              <span className="seller-eyebrow">PINDAH DANA</span>
+                              <h3 id="seller-payout-title">Cairkan saldo</h3>
+                            </div>
+                            <strong>{formatInsightCurrency(insights.income.available_balance)}</strong>
+                          </div>
+                          <form onSubmit={submitPayoutRequest}>
+                            <label>
+                              Nominal pencairan
+                              <input
+                                type="number"
+                                min="1000"
+                                max={insights.income.available_balance}
+                                step="1000"
+                                value={withdrawalAmount}
+                                onChange={(event) => setWithdrawalAmount(event.target.value)}
+                                placeholder="Contoh: 250000"
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              className="seller-payout-all"
+                              onClick={() => setWithdrawalAmount(String(Math.floor(insights.income.available_balance)))}
+                              disabled={insights.income.available_balance < 1000}
+                            >
+                              Tarik semua
+                            </button>
+                            <button type="submit" className="seller-submit" disabled={withdrawalSubmitting || !payoutAccount}>
+                              <Banknote size={16} />
+                              {withdrawalSubmitting ? 'Mengirim...' : 'Ajukan pencairan'}
+                            </button>
+                          </form>
+                          {withdrawalMessage && <p className="seller-payout-message" role="status">{withdrawalMessage}</p>}
+                          {payoutRequests.length > 0 && (
+                            <div className="seller-payout-history">
+                              {payoutRequests.slice(0, 5).map((withdrawal) => (
+                                <div key={withdrawal.id}>
+                                  <span>{withdrawal.withdrawal_number}</span>
+                                  <strong>{formatInsightCurrency(withdrawal.amount)}</strong>
+                                  <small>{withdrawal.status === 'pending'
+                                    ? 'Menunggu persetujuan admin'
+                                    : withdrawal.status === 'paid'
+                                      ? 'Berhasil ditransfer'
+                                      : withdrawal.status}</small>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </section>
                       </>
                     )}
                   </section>

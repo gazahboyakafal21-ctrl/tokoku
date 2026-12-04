@@ -325,7 +325,8 @@
   border-top: 1px solid #edf0f5;
 }
 
-.messages-composer textarea {
+.messages-composer textarea,
+.messages-composer input[type="text"] {
   flex: 1;
   min-width: 0;
   height: 40px;
@@ -387,7 +388,8 @@
   color: inherit;
 }
 
-.messages-composer textarea:focus {
+.messages-composer textarea:focus,
+.messages-composer input[type="text"]:focus {
   border-color: #75a89a;
   box-shadow: 0 0 0 3px rgba(65, 138, 116, .1);
 }
@@ -443,5 +445,6 @@
   .messages-heading-icon { width: 42px; height: 42px; }
   .messages-composer { gap: 6px; }
   .messages-photo-button { width: 36px; height: 40px; }
-  .messages-composer textarea { padding: 10px 8px; font-size: 11px; }
+  .messages-composer textarea,
+  .messages-composer input[type="text"] { padding: 10px 8px; font-size: 11px; }
 }

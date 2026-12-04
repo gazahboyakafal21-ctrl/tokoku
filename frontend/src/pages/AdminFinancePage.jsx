@@ -20,6 +20,7 @@ const money = (value) => new Intl.NumberFormat('id-ID', {
 }).format(Number(value) || 0)
 
 const statusNames = {
+  pending: 'Menunggu persetujuan admin',
   submitting: 'Dikirim',
   awaiting_approval: 'Menunggu OTP',
   approving: 'Mengirim persetujuan',
@@ -340,6 +341,22 @@ export default function AdminFinancePage() {
                       : 'Rekening tidak tersedia'}</small></td>
                     <td><span className={`finance-status ${withdrawal.status}`}>{statusNames[withdrawal.status] || withdrawal.status}</span></td>
                     <td>
+                      {withdrawal.status === 'pending' && (
+                        <div className="finance-row-actions">
+                          <button type="button" className="finance-action primary" disabled={!payoutConfigured || busy === `approve-${withdrawal.id}`} onClick={() => runAction(
+                            `approve-${withdrawal.id}`,
+                            () => api.post(`/admin/payouts/${withdrawal.id}/approve`),
+                            'Permintaan disetujui dan dikirim ke Midtrans.',
+                          )}>Setujui & transfer</button>
+                          <input
+                            type="text" maxLength={500} placeholder="Alasan penolakan"
+                            aria-label={`Alasan penolakan ${withdrawal.withdrawal_number}`}
+                            value={reasons[withdrawal.id] || ''}
+                            onChange={(event) => setReasons((current) => ({ ...current, [withdrawal.id]: event.target.value }))}
+                          />
+                          <button type="button" className="finance-action danger" disabled={busy === `reject-${withdrawal.id}`} onClick={() => rejectPayout(withdrawal)}>Tolak</button>
+                        </div>
+                      )}
                       {withdrawal.status === 'awaiting_approval' && (
                         <div className="finance-row-actions">
                           <input

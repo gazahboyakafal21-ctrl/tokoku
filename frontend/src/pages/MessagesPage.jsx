@@ -250,12 +250,12 @@ export default function MessagesPage() {
                   {selectedConversation.can_send ? (
                     <form className="messages-composer" onSubmit={sendMessage}>
                       <label className="visually-hidden" htmlFor="message-draft">Tulis pesan</label>
-                      <textarea
+                      <input
+                        type="text"
                         id="message-draft"
                         value={draft}
                         onChange={(event) => setDraft(event.target.value)}
                         maxLength={2000}
-                        rows={1}
                         placeholder="Tulis pesan dengan sopan..."
                       />
                       <label className="messages-photo-button" title="Kirim foto JPG atau PNG">

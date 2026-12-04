@@ -180,7 +180,6 @@ export default function MarketplaceHeader() {
             <Link className={`nav-link ${pathname === '/services' ? 'active' : ''}`} to="/services">
               Layanan Edukasi
             </Link>
-            <Link className="nav-link" to="/products">Kategori</Link>
             {user?.role === 'member' && (
               <Link className={`nav-link ${pathname === '/messages' ? 'active' : ''}`} to="/messages">
                 <MessageCircle size={15} /> Pesan

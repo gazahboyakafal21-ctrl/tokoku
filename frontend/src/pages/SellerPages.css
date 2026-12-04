@@ -1530,6 +1530,51 @@
   font-size: 11px;
 }
 .seller-insights-item-total { flex-shrink: 0; text-align: right; }
+.seller-payout-request {
+  margin-top: 22px;
+  padding: 18px;
+  border: 1px solid #dde8e9;
+  border-radius: 14px;
+  background: #fbfdfd;
+}
+.seller-payout-request-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.seller-payout-request-heading h3 { margin: 4px 0 0; color: #20334a; }
+.seller-payout-request-heading strong { color: var(--tokoku-primary); font-size: 16px; }
+.seller-payout-request form {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) auto auto;
+  align-items: end;
+  gap: 10px;
+}
+.seller-payout-request label { display: grid; gap: 7px; color: #52636d; font-size: 12px; }
+.seller-payout-request input { height: 42px; border: 1px solid #dce6e8; border-radius: 9px; padding: 0 11px; }
+.seller-payout-all {
+  height: 42px;
+  border: 1px solid #bcd1d4;
+  border-radius: 9px;
+  background: #fff;
+  color: #3f6570;
+  font-size: 12px;
+  font-weight: 700;
+}
+.seller-payout-request .seller-submit { height: 42px; display: inline-flex; align-items: center; gap: 7px; }
+.seller-payout-message { margin: 10px 0 0; color: #52636d; font-size: 12px; }
+.seller-payout-history { display: grid; gap: 7px; margin-top: 14px; }
+.seller-payout-history div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 10px;
+  padding-top: 9px;
+  border-top: 1px solid #edf0f3;
+}
+.seller-payout-history span, .seller-payout-history small { color: #78869a; font-size: 11px; }
+.seller-payout-history strong { grid-row: span 2; align-self: center; color: #293b51; font-size: 13px; }
 .seller-insights-error { color: #b42318; font-size: 13px; }
 @media (max-width: 700px) {
   .seller-insights-panel { padding: 16px; }
@@ -1538,4 +1583,6 @@
 @media (max-width: 420px) {
   .seller-insights-grid { grid-template-columns: 1fr; }
   .seller-insights-header { align-items: flex-start; }
+  .seller-payout-request form { grid-template-columns: minmax(0, 1fr) auto; }
+  .seller-payout-request label { grid-column: 1 / -1; }
 }

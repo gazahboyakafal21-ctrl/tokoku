@@ -235,9 +235,9 @@ export default function CustomerServicePage() {
                   </div>
                   <form className="messages-composer" onSubmit={sendMessage}>
                     <label className="visually-hidden" htmlFor="support-message">Tulis laporan</label>
-                    <textarea
+                    <input
+                      type="text"
                       id="support-message"
-                      rows={1}
                       maxLength={2000}
                       value={draft}
                       onChange={(event) => setDraft(event.target.value)}

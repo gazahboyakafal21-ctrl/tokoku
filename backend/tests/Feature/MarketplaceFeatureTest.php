@@ -1365,6 +1365,54 @@ class MarketplaceFeatureTest extends TestCase
         ]);
     }
 
+    public function test_seller_request_can_be_approved_by_admin_and_sent_to_midtrans(): void
+    {
+        $this->enableMidtrans();
+        [$seller, $shop] = $this->activeSeller();
+        $shop->payoutAccount()->create([
+            'bank_code' => 'gopay',
+            'account_holder' => 'Pemilik Toko',
+            'account_number' => '081234567890',
+        ]);
+        SellerWallet::query()->create([
+            'shop_id' => $shop->id,
+            'available_balance' => 100000,
+            'pending_balance' => 0,
+            'currency' => 'IDR',
+        ]);
+
+        $requestResponse = $this->actingAs($seller, 'sanctum')
+            ->postJson('/api/seller/payouts', ['amount' => 50000])
+            ->assertCreated()
+            ->assertJsonPath('withdrawal.status', 'pending');
+        $withdrawalId = $requestResponse->json('withdrawal.id');
+
+        $this->assertSame(100000.0, (float) SellerWallet::query()->where('shop_id', $shop->id)->value('available_balance'));
+        $this->assertDatabaseHas('withdrawal_requests', [
+            'id' => $withdrawalId,
+            'status' => 'pending',
+        ]);
+
+        Http::fake([
+            'https://app.sandbox.midtrans.com/iris/api/v1/payouts' => Http::response([
+                'payouts' => [['reference_no' => 'IRIS-SELLER-REQUEST']],
+            ], 201),
+        ]);
+
+        $admin = User::factory()->create(['role' => 'admin', 'status' => 'active']);
+        $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/admin/payouts/'.$withdrawalId.'/approve')
+            ->assertOk()
+            ->assertJsonPath('withdrawal.status', 'awaiting_approval');
+
+        $this->assertSame(50000.0, (float) SellerWallet::query()->where('shop_id', $shop->id)->value('available_balance'));
+        $this->assertDatabaseHas('withdrawal_requests', [
+            'id' => $withdrawalId,
+            'provider_reference' => 'IRIS-SELLER-REQUEST',
+            'status' => 'awaiting_approval',
+        ]);
+    }
+
     public function test_admin_can_create_approve_and_confirm_midtrans_ewallet_payout_without_exposing_account_number(): void
     {
         $this->enableMidtrans();
