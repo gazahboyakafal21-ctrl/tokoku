@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import api from '../lib/api'
 
 export default function MessagePhoto({ src, alt }) {
-  const [url, setUrl] = useState('')
+  const [image, setImage] = useState({ status: 'loading', url: '' })
 
   useEffect(() => {
     let active = true
@@ -11,9 +11,12 @@ export default function MessagePhoto({ src, alt }) {
       .then(({ data }) => {
         if (!active) return
         objectUrl = URL.createObjectURL(data)
-        setUrl(objectUrl)
+        setImage({ status: 'ready', url: objectUrl })
       })
-      .catch((error) => console.error('Foto percakapan:', error))
+      .catch((error) => {
+        console.error('Foto percakapan:', error)
+        if (active) setImage({ status: 'error', url: '' })
+      })
 
     return () => {
       active = false
@@ -21,7 +24,12 @@ export default function MessagePhoto({ src, alt }) {
     }
   }, [src])
 
-  if (!url) return null
+  if (image.status === 'loading') {
+    return <span className="message-photo-status">Memuat foto...</span>
+  }
+  if (image.status === 'error') {
+    return <span className="message-photo-status error">Foto tidak dapat dimuat.</span>
+  }
 
-  return <img className="message-photo" src={url} alt={alt} loading="lazy" />
+  return <img className="message-photo" src={image.url} alt={alt} loading="lazy" />
 }

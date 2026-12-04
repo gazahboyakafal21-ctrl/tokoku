@@ -119,9 +119,7 @@ export default function MessagesPage() {
       const payload = new FormData()
       if (message) payload.append('message', message)
       if (photo) payload.append('image', photo)
-      const { data } = await api.post(`/messages/conversations/${selectedId}/messages`, payload, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      })
+      const { data } = await api.post(`/messages/conversations/${selectedId}/messages`, payload)
       setMessageState((current) => ({
         conversationId: selectedId,
         items: [

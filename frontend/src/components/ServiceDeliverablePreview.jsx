@@ -3,7 +3,14 @@ import { Eye, X } from 'lucide-react'
 import api from '../lib/api'
 
 export default function ServiceDeliverablePreview({ deliverable, onClose }) {
-  const [preview, setPreview] = useState({ status: 'loading', url: '', type: '' })
+  const [preview, setPreview] = useState({
+    status: 'loading',
+    url: '',
+    type: '',
+    entries: [],
+    entryCount: 0,
+    truncated: false,
+  })
 
   useEffect(() => {
     let active = true
@@ -11,17 +18,48 @@ export default function ServiceDeliverablePreview({ deliverable, onClose }) {
     api.get(`/service-deliverables/${deliverable.id}/preview`, { responseType: 'blob' })
       .then(({ data }) => {
         if (!active) return
+        if (data.type === 'application/json') {
+          data.text().then((text) => {
+            if (!active) return
+            const archive = JSON.parse(text)
+            setPreview({
+              status: 'ready',
+              url: '',
+              type: 'application/archive',
+              entries: archive.entries || [],
+              entryCount: archive.entry_count || 0,
+              truncated: Boolean(archive.truncated),
+            })
+          }).catch(() => {
+            if (active) {
+              setPreview({
+                status: 'error',
+                url: '',
+                type: '',
+                message: 'Struktur arsip ZIP tidak dapat dibaca.',
+              })
+            }
+          })
+          return
+        }
         objectUrl = URL.createObjectURL(data)
         setPreview({ status: 'ready', url: objectUrl, type: data.type })
       })
-      .catch((error) => {
+      .catch(async (error) => {
         if (!active) return
+        let responseMessage = error.response?.data?.message
+        if (error.response?.data instanceof Blob) {
+          try {
+            responseMessage = JSON.parse(await error.response.data.text()).message
+          } catch {
+            responseMessage = ''
+          }
+        }
         setPreview({
           status: 'error',
           url: '',
           type: '',
-          message: error.response?.data?.message
-            || 'Pratinjau tidak tersedia. File tetap terkunci sampai pelunasan.',
+          message: responseMessage || 'Pratinjau tidak tersedia. File asli tetap terkunci sampai pelunasan.',
         })
       })
 
@@ -48,7 +86,9 @@ export default function ServiceDeliverablePreview({ deliverable, onClose }) {
           </div>
           <button type="button" onClick={onClose} aria-label="Tutup pratinjau"><X size={19} /></button>
         </header>
-        <p>Pratinjau ini ber-watermark SiTOKO. File asli tetap terkunci sampai pelunasan dikonfirmasi.</p>
+        <p>{preview.type === 'application/archive'
+          ? 'Struktur ZIP hanya ditampilkan sebagai daftar. Isi arsip tidak diekstrak atau dibuka.'
+          : 'Pratinjau diberi watermark SiTOKO. File asli tersedia setelah pelunasan dikonfirmasi.'}</p>
         <div
           className="deliverable-preview-content"
           onContextMenu={(event) => event.preventDefault()}
@@ -63,6 +103,14 @@ export default function ServiceDeliverablePreview({ deliverable, onClose }) {
             <span>Memuat pratinjau...</span>
           ) : preview.status === 'error' ? (
             <span role="alert">{preview.message}</span>
+          ) : preview.type === 'application/archive' ? (
+            <div className="deliverable-archive-preview">
+              <strong>{preview.entryCount} file/folder di dalam arsip</strong>
+              <ul>
+                {preview.entries.map((entry, index) => <li key={`${entry}-${index}`}>{entry}</li>)}
+              </ul>
+              {preview.truncated && <small>Daftar dipotong; hanya 500 entri pertama yang ditampilkan.</small>}
+            </div>
           ) : preview.type === 'application/pdf' ? (
             <iframe title={`Pratinjau ${deliverable.original_filename}`} src={`${preview.url}#toolbar=0&navpanes=0`} />
           ) : (

@@ -1802,6 +1802,10 @@ class MarketplaceFeatureTest extends TestCase
             ->assertJsonPath('message.image_name', 'bukti.png');
 
         $messageId = $response->json('message.id');
+        $this->assertSame(
+            "/api/messages/conversations/{$conversationId}/messages/{$messageId}/image",
+            $response->json('message.image_url'),
+        );
         $this->actingAs($seller, 'sanctum')
             ->get("/api/messages/conversations/{$conversationId}/messages/{$messageId}/image")
             ->assertOk()

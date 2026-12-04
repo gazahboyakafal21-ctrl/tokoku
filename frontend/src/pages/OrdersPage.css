@@ -422,6 +422,30 @@
   object-fit: contain;
 }
 
+.deliverable-archive-preview {
+  width: min(680px, calc(100% - 32px));
+  align-self: stretch;
+  justify-self: center;
+  padding: 20px 0;
+  color: #293951;
+}
+
+.deliverable-archive-preview ul {
+  max-height: 55vh;
+  overflow: auto;
+  margin: 12px 0;
+  padding: 12px 12px 12px 34px;
+  border: 1px solid #dfe5ec;
+  border-radius: 8px;
+  background: #fff;
+  font: 12px/1.7 ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-wrap: anywhere;
+}
+
+.deliverable-archive-preview small {
+  color: #78859a;
+}
+
 @media (max-width: 650px) {
   .deliverable-preview-overlay { padding: 8px; }
   .deliverable-preview-modal { max-height: 94vh; }

@@ -10,6 +10,7 @@
         "laravel/framework": "^13.17",
         "laravel/sanctum": "^4.0",
         "laravel/tinker": "^3.0",
+        "nelexa/zip": "^4.1",
         "setasign/fpdi": "^2.6",
         "setasign/tfpdf": "^1.34"
     },

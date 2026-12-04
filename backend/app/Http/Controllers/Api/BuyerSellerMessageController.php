@@ -129,7 +129,7 @@ class BuyerSellerMessageController extends Controller
                 'is_mine' => $message->sender_id === $user->id,
                 'body' => $message->body,
                 'image_url' => $message->image_path
-                    ? route('messages.image', [$conversationId, $message->id])
+                    ? route('messages.image', [$conversationId, $message->id], false)
                     : null,
                 'image_name' => $message->image_original_name,
                 'read_at' => $message->read_at,
@@ -191,7 +191,7 @@ class BuyerSellerMessageController extends Controller
                 'is_mine' => true,
                 'body' => $message->body,
                 'image_url' => $message->image_path
-                    ? route('messages.image', [$conversationId, $message->id])
+                    ? route('messages.image', [$conversationId, $message->id], false)
                     : null,
                 'image_name' => $message->image_original_name,
                 'read_at' => $message->read_at,

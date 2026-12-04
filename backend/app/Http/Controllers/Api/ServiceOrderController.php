@@ -20,6 +20,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use League\Flysystem\FilesystemException;
+use PhpZip\Exception\ZipException;
+use PhpZip\ZipFile;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ServiceOrderController extends Controller
@@ -44,8 +46,12 @@ class ServiceOrderController extends Controller
             ->firstOrFail();
         $file = $validated['file'];
         $path = $file->store('service-deliverables/'.$serviceOrder->id, 'local');
+        $extension = strtolower($file->getClientOriginalExtension());
         $previewPath = null;
-        if (in_array($file->getMimeType(), ['application/pdf', 'image/jpeg', 'image/png'], true)) {
+        if (
+            in_array($file->getMimeType(), ['application/pdf', 'image/jpeg', 'image/png'], true)
+            || $extension === 'docx'
+        ) {
             $previewPath = 'service-deliverables/'.$serviceOrder->id.'/previews/'.Str::uuid().'.pdf';
             $temporaryPreview = tempnam(sys_get_temp_dir(), 'sitoko-preview-');
 
@@ -62,6 +68,7 @@ class ServiceOrderController extends Controller
                     Storage::disk('local')->path($path),
                     $file->getMimeType(),
                     $temporaryPreview,
+                    $extension,
                 );
                 $previewStream = fopen($temporaryPreview, 'rb');
                 if ($previewStream === false) {
@@ -159,7 +166,7 @@ class ServiceOrderController extends Controller
         }
 
         return response()->json([
-            'message' => 'File hasil berhasil diunggah. Pratinjau PDF, JPG, dan PNG ber-watermark; file asli tersedia setelah pelunasan.',
+            'message' => 'File hasil berhasil diunggah. Pratinjau PDF, DOCX, JPG, dan PNG ber-watermark; ZIP menampilkan daftar isi. File asli tersedia setelah pelunasan.',
             'deliverable' => $deliverable,
         ], 201);
     }
@@ -370,8 +377,11 @@ class ServiceOrderController extends Controller
         );
     }
 
-    public function previewDeliverable(Request $request, int $deliverableId)
-    {
+    public function previewDeliverable(
+        Request $request,
+        ServiceDeliverablePreviewGenerator $previewGenerator,
+        int $deliverableId
+    ) {
         $deliverable = ServiceDeliverable::query()
             ->whereKey($deliverableId)
             ->whereHas('serviceOrder', function ($query) use ($request) {
@@ -387,18 +397,76 @@ class ServiceOrderController extends Controller
             ->where('status', 'uploaded')
             ->firstOrFail();
 
+        $disk = Storage::disk($deliverable->storage_disk);
+        $extension = strtolower(pathinfo($deliverable->original_filename, PATHINFO_EXTENSION));
+
+        if ($extension === 'zip') {
+            abort_unless($disk->exists($deliverable->file_path), 404, 'File arsip tidak ditemukan.');
+
+            try {
+                $archive = new ZipFile;
+                $archive->openFile($disk->path($deliverable->file_path));
+                $entries = $archive->getListFiles();
+            } catch (ZipException $exception) {
+                report($exception);
+
+                return response()->json([
+                    'message' => 'Struktur arsip ZIP tidak dapat dibaca.',
+                ], 422);
+            }
+
+            return response()->json([
+                'type' => 'archive',
+                'entries' => array_slice($entries, 0, 500),
+                'entry_count' => count($entries),
+                'truncated' => count($entries) > 500,
+            ]);
+        }
+
         abort_unless(
-            in_array($deliverable->mime_type, ['application/pdf', 'image/jpeg', 'image/png'], true),
+            in_array($deliverable->mime_type, ['application/pdf', 'image/jpeg', 'image/png'], true)
+                || $extension === 'docx',
             415,
-            'Pratinjau tersedia untuk PDF, JPG, JPEG, dan PNG.',
+            'Pratinjau tersedia untuk PDF, DOCX, JPG, JPEG, PNG, dan daftar isi ZIP. Simpan dokumen Word lama sebagai DOCX.',
         );
 
-        $disk = Storage::disk($deliverable->storage_disk);
-        abort_unless(
-            $deliverable->preview_path && $disk->exists($deliverable->preview_path),
-            404,
-            'Pratinjau hasil tidak tersedia.',
-        );
+        if (! $deliverable->preview_path || ! $disk->exists($deliverable->preview_path)) {
+            abort_unless($disk->exists($deliverable->file_path), 404, 'File hasil tidak ditemukan.');
+            $temporaryPreview = tempnam(sys_get_temp_dir(), 'sitoko-preview-');
+            abort_if($temporaryPreview === false, 503, 'Server tidak dapat menyiapkan pratinjau.');
+
+            try {
+                $previewGenerator->generate(
+                    $disk->path($deliverable->file_path),
+                    $deliverable->mime_type,
+                    $temporaryPreview,
+                    $extension,
+                );
+                $previewPath = 'service-deliverables/'.$deliverable->service_order_id.'/previews/'.Str::uuid().'.pdf';
+                $previewStream = fopen($temporaryPreview, 'rb');
+                abort_if($previewStream === false, 503, 'Server gagal menyiapkan pratinjau.');
+                $stored = $disk->put($previewPath, $previewStream);
+                fclose($previewStream);
+                abort_unless($stored, 503, 'Server gagal menyimpan pratinjau.');
+                $deliverable->update([
+                    'preview_path' => $previewPath,
+                    'preview_generated_at' => now(),
+                ]);
+            } catch (ServiceDeliverablePreviewGenerationException $exception) {
+                report($exception->getPrevious() ?? $exception);
+                abort(422, $exception->getMessage());
+            } catch (FilesystemException $exception) {
+                report($exception);
+                abort(503, 'Server gagal menyimpan pratinjau.');
+            } finally {
+                if (is_resource($previewStream ?? null)) {
+                    fclose($previewStream);
+                }
+                if (is_file($temporaryPreview)) {
+                    unlink($temporaryPreview);
+                }
+            }
+        }
 
         return $disk->response(
             $deliverable->preview_path,

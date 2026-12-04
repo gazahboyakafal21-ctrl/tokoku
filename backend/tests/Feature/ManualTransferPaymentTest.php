@@ -18,6 +18,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use PhpZip\ZipFile;
 use setasign\Fpdi\Tfpdf\Fpdi;
 use Tests\TestCase;
 
@@ -131,6 +132,22 @@ class ManualTransferPaymentTest extends TestCase
             .$chunk('IEND', '');
 
         return UploadedFile::fake()->createWithContent($filename, $image);
+    }
+
+    private function archiveFile(string $filename, array $entries): UploadedFile
+    {
+        $archive = new ZipFile;
+        foreach ($entries as $entryName => $contents) {
+            $archive->addFromString($entryName, $contents);
+        }
+
+        $path = tempnam(sys_get_temp_dir(), 'sitoko-test-zip-');
+        $archive->saveAsFile($path);
+        $contents = file_get_contents($path);
+        unlink($path);
+        $this->assertNotFalse($contents);
+
+        return UploadedFile::fake()->createWithContent($filename, $contents);
     }
 
     private function pendingServiceTransfer(
@@ -398,11 +415,13 @@ class ManualTransferPaymentTest extends TestCase
             ->assertOk()
             ->assertHeader('Content-Type', 'application/pdf');
 
+        Storage::disk('local')->delete($deliverable->preview_path);
         $deliverable->update(['preview_path' => null]);
         $this->actingAs($buyer, 'sanctum')
             ->get("/api/service-deliverables/{$deliverableId}/preview")
-            ->assertNotFound();
-        $deliverable->update(['preview_path' => $deliverableResponse->json('deliverable.preview_path')]);
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf');
+        $this->assertNotNull($deliverable->fresh()->preview_path);
 
         $imageUpload = $this->actingAs($seller, 'sanctum')
             ->post('/api/seller/service-orders/'.$serviceOrder->id.'/deliverables', [
@@ -414,6 +433,37 @@ class ManualTransferPaymentTest extends TestCase
             ->get("/api/service-deliverables/{$imageDeliverableId}/preview")
             ->assertOk()
             ->assertHeader('Content-Type', 'application/pdf');
+
+        $docxUpload = $this->actingAs($seller, 'sanctum')
+            ->post('/api/seller/service-orders/'.$serviceOrder->id.'/deliverables', [
+                'file' => $this->archiveFile('hasil-word.docx', [
+                    '[Content_Types].xml' => '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>',
+                    'word/document.xml' => '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Konten pratinjau Word</w:t></w:r></w:p></w:body></w:document>',
+                ]),
+            ])
+            ->assertCreated();
+        $docxDeliverableId = $docxUpload->json('deliverable.id');
+        $this->actingAs($buyer, 'sanctum')
+            ->get("/api/service-deliverables/{$docxDeliverableId}/preview")
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf');
+
+        $zipUpload = $this->actingAs($seller, 'sanctum')
+            ->post('/api/seller/service-orders/'.$serviceOrder->id.'/deliverables', [
+                'file' => $this->archiveFile('paket.zip', [
+                    'dokumen/hasil.pdf' => 'dummy content',
+                    'catatan.txt' => 'tidak diekstrak',
+                ]),
+            ])
+            ->assertCreated();
+        $zipDeliverableId = $zipUpload->json('deliverable.id');
+        $this->actingAs($buyer, 'sanctum')
+            ->getJson("/api/service-deliverables/{$zipDeliverableId}/preview")
+            ->assertOk()
+            ->assertJsonPath('type', 'archive')
+            ->assertJsonPath('entry_count', 2)
+            ->assertJsonFragment(['dokumen/hasil.pdf'])
+            ->assertJsonFragment(['catatan.txt']);
 
         $largeUpload = $this->actingAs($seller, 'sanctum')
             ->post('/api/seller/service-orders/'.$serviceOrder->id.'/deliverables', [

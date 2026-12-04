@@ -286,6 +286,17 @@
   object-fit: contain;
 }
 
+.message-photo-status {
+  display: block;
+  margin-top: 8px;
+  color: #78859a;
+  font-size: 11px;
+}
+
+.message-photo-status.error {
+  color: #a5343d;
+}
+
 .messages-thread-empty {
   margin: auto;
   color: #909bad;
