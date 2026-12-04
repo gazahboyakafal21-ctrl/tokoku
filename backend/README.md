@@ -7,6 +7,22 @@
 <a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
 </p>
 
+## Production frontend assets
+
+The EthioDeploy PHP build context contains `backend/` and does not provide `npm`
+during Composer installation. Build the React storefront before committing a
+production release:
+
+```bash
+cd frontend
+npm ci
+npm run build
+```
+
+The Vite build writes the deployable SPA to `backend/public/marketplace`.
+Commit that directory with frontend changes so the Laravel web fallback and
+Nginx can serve the tested build.
+
 ## About Laravel
 
 Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:

@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="SiTOKO - Serba Ada adalah etalase online untuk menemukan produk dari toko pilihan."
+    />
+    <meta name="theme-color" content="#f5f7fb" />
+    <title>SiTOKO - Serba Ada | Etalase Produk</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        color: #172033;
+        background: #f5f7fb;
+        font-synthesis: none;
+        text-rendering: optimizeLegibility;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-width: 320px;
+      }
+
+      a {
+        color: inherit;
+      }
+
+      .site-header {
+        border-bottom: 1px solid #e8edf5;
+        background: #fff;
+      }
+
+      .header-inner,
+      main,
+      .footer-inner {
+        width: min(1080px, calc(100% - 40px));
+        margin: 0 auto;
+      }
+
+      .header-inner {
+        display: flex;
+        min-height: 76px;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px;
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 11px;
+        color: #16233c;
+        font-size: 19px;
+        font-weight: 800;
+        letter-spacing: -.5px;
+        text-decoration: none;
+      }
+
+      .brand-mark {
+        display: grid;
+        width: 40px;
+        height: 40px;
+        place-items: center;
+        border-radius: 13px;
+        background: #e8efff;
+        color: #315bd6;
+      }
+
+      .header-link {
+        color: #52627c;
+        font-size: 13px;
+        font-weight: 700;
+        text-decoration: none;
+      }
+
+      .header-link:hover,
+      .email-link:hover {
+        color: #244bc4;
+      }
+
+      main {
+        padding: 48px 0 64px;
+      }
+
+      .intro {
+        max-width: 700px;
+        margin-bottom: 32px;
+      }
+
+      .eyebrow {
+        color: #315bd6;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 1.4px;
+        text-transform: uppercase;
+      }
+
+      h1 {
+        margin: 10px 0;
+        font-size: clamp(32px, 5vw, 48px);
+        letter-spacing: -1.7px;
+        line-height: 1.08;
+      }
+
+      .intro p {
+        margin: 0;
+        color: #65728a;
+        font-size: 15px;
+        line-height: 1.7;
+      }
+
+      .product-card {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(300px, .9fr);
+        overflow: hidden;
+        border: 1px solid #e8edf5;
+        border-radius: 22px;
+        background: #fff;
+        box-shadow: 0 16px 45px rgba(27, 44, 80, .07);
+      }
+
+      .product-visual {
+        display: grid;
+        min-height: 340px;
+        place-items: center;
+        padding: 32px;
+        background:
+          radial-gradient(ellipse at 50% 80%, rgba(80, 120, 225, .18), transparent 48%),
+          linear-gradient(145deg, #f1f5ff, #e9efff);
+      }
+
+      .laptop {
+        width: min(100%, 360px);
+        filter: drop-shadow(0 20px 20px rgba(42, 62, 112, .16));
+      }
+
+      .product-info {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        justify-content: center;
+        padding: clamp(25px, 5vw, 48px);
+      }
+
+      .product-tag {
+        display: inline-flex;
+        align-items: center;
+        min-height: 27px;
+        padding: 0 10px;
+        border-radius: 20px;
+        background: #edf3ff;
+        color: #315bd6;
+        font-size: 11px;
+        font-weight: 800;
+      }
+
+      h2 {
+        margin: 15px 0 8px;
+        color: #1d2b45;
+        font-size: clamp(24px, 3vw, 30px);
+        letter-spacing: -.8px;
+      }
+
+      .condition {
+        margin: 0 0 18px;
+        color: #63718a;
+        font-size: 13px;
+      }
+
+      .price {
+        margin: 0 0 14px;
+        color: #244bc4;
+        font-size: 25px;
+        font-weight: 800;
+      }
+
+      .description {
+        max-width: 390px;
+        margin: 0;
+        color: #65728a;
+        font-size: 14px;
+        line-height: 1.7;
+      }
+
+      .contact-button {
+        display: inline-flex;
+        min-height: 45px;
+        align-items: center;
+        justify-content: center;
+        margin-top: 24px;
+        padding: 0 18px;
+        border-radius: 10px;
+        background: #315bd6;
+        color: #fff;
+        font-size: 13px;
+        font-weight: 800;
+        text-decoration: none;
+      }
+
+      .contact-button:hover {
+        background: #244bc4;
+      }
+
+      .info-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 18px;
+        margin-top: 22px;
+      }
+
+      .info-card {
+        padding: 22px;
+        border: 1px solid #e8edf5;
+        border-radius: 16px;
+        background: #fff;
+      }
+
+      .info-card h2 {
+        margin: 0 0 10px;
+        font-size: 16px;
+        letter-spacing: -.2px;
+      }
+
+      .info-card p {
+        margin: 0;
+        color: #65728a;
+        font-size: 13px;
+        line-height: 1.7;
+      }
+
+      .info-card p + p {
+        margin-top: 10px;
+      }
+
+      .email-link {
+        color: #315bd6;
+        font-weight: 700;
+        text-decoration: none;
+        overflow-wrap: anywhere;
+      }
+
+      .site-footer {
+        border-top: 1px solid #e8edf5;
+        background: #fff;
+      }
+
+      .footer-inner {
+        display: flex;
+        min-height: 86px;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        color: #8290a6;
+        font-size: 12px;
+      }
+
+      .footer-inner p {
+        margin: 0;
+      }
+
+      @media (max-width: 720px) {
+        main {
+          padding-top: 34px;
+        }
+
+        .product-card {
+          grid-template-columns: 1fr;
+        }
+
+        .product-visual {
+          min-height: 250px;
+        }
+
+        .info-grid {
+          grid-template-columns: 1fr;
+        }
+
+        .footer-inner {
+          align-items: flex-start;
+          flex-direction: column;
+          justify-content: center;
+          padding: 20px 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="header-inner">
+        <a class="brand" href="#beranda" aria-label="SiTOKO - Serba Ada beranda">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+              <path d="M3 9.5h18l-1.6 11H4.6L3 9.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+              <path d="M8 9.5V6a4 4 0 0 1 8 0v3.5M9 13v.2M15 13v.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+            </svg>
+          </span>
+          SiTOKO - Serba Ada
+        </a>
+        <a class="header-link" href="#informasi">Informasi toko</a>
+      </div>
+    </header>
+
+    <main id="beranda">
+      <section class="intro" aria-labelledby="page-title">
+        <span class="eyebrow">Etalase SiTOKO - Serba Ada</span>
+        <h1 id="page-title">Temukan produk pilihan.</h1>
+        <p>SiTOKO - Serba Ada menghadirkan produk dari toko pilihan. Hubungi kami untuk informasi lebih lanjut mengenai produk dan proses pemesanan.</p>
+      </section>
+
+      <article class="product-card" aria-labelledby="product-title">
+        <div class="product-visual" aria-hidden="true">
+          <svg class="laptop" viewBox="0 0 440 300" fill="none">
+            <defs>
+              <linearGradient id="screen" x1="120" y1="35" x2="320" y2="240" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#526FE0" />
+                <stop offset="1" stop-color="#233F99" />
+              </linearGradient>
+              <linearGradient id="body" x1="90" y1="225" x2="355" y2="275" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#AAB5CA" />
+                <stop offset=".5" stop-color="#E8EDF5" />
+                <stop offset="1" stop-color="#9CA9C0" />
+              </linearGradient>
+            </defs>
+            <rect x="106" y="34" width="228" height="190" rx="13" fill="#26334E" />
+            <rect x="116" y="44" width="208" height="170" rx="7" fill="url(#screen)" />
+            <path d="M130 181c37-46 67-56 95-31 23 20 48 16 83-23v87H130v-33Z" fill="#8CB6FF" fill-opacity=".72" />
+            <circle cx="220" cy="228" r="3" fill="#CBD5E1" />
+            <path d="M54 235c2-5 7-8 12-8h308c5 0 10 3 12 8l17 30c2 4-1 8-6 8H43c-5 0-8-4-6-8l17-30Z" fill="url(#body)" />
+            <path d="M173 237h94l9 10H164l9-10Z" fill="#8996AD" fill-opacity=".72" />
+            <path d="M38 266h364c-4 9-13 14-24 14H62c-11 0-20-5-24-14Z" fill="#8592AA" />
+          </svg>
+        </div>
+        <div class="product-info">
+          <span class="product-tag">Produk pilihan</span>
+          <h2 id="product-title">Laptop ASUS Vivobook</h2>
+          <p class="condition">Kondisi: mulus</p>
+          <p class="price">Rp4.000.000</p>
+          <p class="description">Laptop dengan kondisi mulus, sesuai informasi produk dari penjual. Silakan hubungi kami untuk menanyakan ketersediaan dan detail lebih lanjut.</p>
+          <a class="contact-button" href="mailto:gazahboyakafal21@gmail.com?subject=Pertanyaan%20Laptop%20ASUS%20Vivobook">Tanya produk</a>
+        </div>
+      </article>
+
+      <section class="info-grid" id="informasi" aria-label="Informasi layanan">
+        <article class="info-card">
+          <h2>Pengiriman</h2>
+          <p>Metode dan perkiraan pengiriman dikonfirmasi saat pesanan.</p>
+        </article>
+        <article class="info-card">
+          <h2>Pembatalan dan pengembalian dana</h2>
+          <p>Barang salah, rusak, atau tidak diterima dapat dilaporkan melalui kontak layanan dengan nomor pesanan dan bukti pendukung.</p>
+          <p>Pembatalan dan pengembalian dana ditangani sesuai aturan yang berlaku, kebijakan penjual, serta ketentuan penyedia pembayaran.</p>
+        </article>
+        <article class="info-card">
+          <h2>Kontak layanan</h2>
+          <p>Untuk pertanyaan tentang produk dan pemesanan, hubungi:</p>
+          <p><a class="email-link" href="mailto:gazahboyakafal21@gmail.com">gazahboyakafal21@gmail.com</a></p>
+        </article>
+        <article class="info-card">
+          <h2>Tentang SiTOKO - Serba Ada</h2>
+          <p>SiTOKO - Serba Ada adalah etalase online untuk menjelajahi produk dari toko pilihan. Informasi produk dan harga pada halaman ini mengikuti keterangan yang diberikan penjual.</p>
+        </article>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <p><strong>SiTOKO - Serba Ada</strong></p>
+        <p>© 2026 SiTOKO - Serba Ada. Semua hak dilindungi.</p>
+      </div>
+    </footer>
+  </body>
+</html>
