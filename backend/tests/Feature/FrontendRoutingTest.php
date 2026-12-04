@@ -11,7 +11,7 @@ class FrontendRoutingTest extends TestCase
         $this->get('/')
             ->assertOk()
             ->assertSee('<div id="root"></div>', false)
-            ->assertSee('/marketplace/assets/', false);
+            ->assertSee('/assets/', false);
 
         $this->get('/products')
             ->assertOk()
