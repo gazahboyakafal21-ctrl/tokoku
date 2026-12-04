@@ -14,3 +14,15 @@ The React Compiler is not enabled on this template because of its impact on dev 
 ## Expanding the ESLint configuration
 
 If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+
+## Production di `public_html`
+
+Frontend production disajikan sebagai file statis di root `public_html`, sedangkan API dan file upload tetap dilayani oleh backend EthioDeploy.
+
+1. Pastikan `.env.production` mengatur `VITE_API_BASE_URL` ke URL API production yang berakhiran `/api`.
+2. Dari folder `frontend`, jalankan `npm run build`. Vite menaruh hasil build di `backend/public/marketplace`.
+3. Buat ZIP dari **isi** folder `backend/public/marketplace`, termasuk file tersembunyi `.htaccess`.
+4. Unggah ZIP lalu ekstrak langsung ke root `public_html` (`index.html` harus berada langsung di `public_html`, bukan di subfolder).
+5. Pastikan `FRONTEND_URL` pada backend sama persis dengan origin website frontend, termasuk protokol dan subdomain, agar CORS mengizinkan permintaan API.
+
+Aturan `.htaccess` pada paket mengirim URL aplikasi yang bukan file/folder ke `index.html`, sehingga rute React tetap bisa dibuka langsung atau dimuat ulang. Permintaan API tidak diarahkan ke frontend karena API memakai host backend tersendiri.

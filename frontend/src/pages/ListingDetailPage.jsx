@@ -73,8 +73,9 @@ function ListingDetailPage() {
     : null
   const eligibilityLoading = Boolean(isAuthenticated && shopId && !currentEligibility)
   const isAssetListing = listing?.type === 'product' && listing.category?.slug === 'assets'
-  const listingPropertySurveys = propertySurveyState?.listingId === listing?.id
-    ? propertySurveyState.surveys || []
+  const listingPropertySurveys = listing?.id != null
+    && propertySurveyState?.listingId === listing.id
+    ? propertySurveyState?.surveys || []
     : []
   const currentPropertySurvey = listingPropertySurveys.find(
     (survey) => !['rejected', 'released', 'sold'].includes(survey.status)
