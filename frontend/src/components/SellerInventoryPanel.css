@@ -344,6 +344,48 @@
   color: #b33b45;
 }
 
+.seller-service-dp {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: auto 110px auto;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 8px;
+  background: #f7f9fc;
+  color: #58667e;
+  font-size: 11px;
+}
+
+.seller-service-dp input {
+  min-width: 0;
+  height: 36px;
+  padding: 6px 9px;
+  border: 1px solid #dfe4ed;
+  border-radius: 7px;
+}
+
+.seller-service-delivery {
+  gap: 7px;
+  margin: 8px 0;
+  padding: 10px;
+  border-radius: 8px;
+  background: #f7f9fc;
+}
+
+.seller-service-delivery > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.seller-service-delivery input[type="file"] {
+  max-width: 100%;
+  font-size: 10px;
+}
+
 .seller-orders {
   margin-top: 24px;
   padding-top: 20px;
@@ -394,6 +436,10 @@
   .seller-listing-actions,
   .seller-orders article {
     width: 100%;
+  }
+
+  .seller-service-dp {
+    grid-template-columns: 1fr;
   }
 
   .seller-listing-grid {

@@ -42,27 +42,27 @@ class CheckoutPriceCalculatorTest extends TestCase
         $result = app(CheckoutPriceCalculator::class)->calculate(
             collect([
                 $this->item('product', 100000),
-                $this->item('service', 200000, 1, 25),
+                $this->item('service', 200000, 1, 50),
             ]),
             15000
         );
 
         $this->assertSame(300000, $result['subtotal']);
         $this->assertSame(5000, $result['service_fee_total']);
-        $this->assertSame(50000, $result['service_dp_amount']);
-        $this->assertSame(150000, $result['remaining_service_amount']);
-        $this->assertSame(170000, $result['payment_amount']);
+        $this->assertSame(100000, $result['service_dp_amount']);
+        $this->assertSame(100000, $result['remaining_service_amount']);
+        $this->assertSame(220000, $result['payment_amount']);
         $this->assertSame(320000, $result['grand_total']);
     }
 
     public function test_service_only_order_has_no_product_service_fee(): void
     {
         $result = app(CheckoutPriceCalculator::class)->calculate(
-            collect([$this->item('service', 200000, 1, 25)])
+            collect([$this->item('service', 200000, 1, 50)])
         );
 
         $this->assertSame(0, $result['service_fee_total']);
-        $this->assertSame(50000, $result['payment_amount']);
+        $this->assertSame(100000, $result['payment_amount']);
         $this->assertSame(200000, $result['grand_total']);
     }
 
@@ -136,7 +136,7 @@ class CheckoutPriceCalculatorTest extends TestCase
                     'type' => 'service',
                     'price' => 200000,
                     'serviceDetail' => (object) [
-                        'dp_percentage' => 25,
+                        'dp_percentage' => 50,
                     ],
                 ],
                 'quantity' => 1,
@@ -148,10 +148,10 @@ class CheckoutPriceCalculatorTest extends TestCase
 
         $this->assertSame(300000, $result['subtotal']);
         $this->assertSame(5000, $result['service_fee_total']);
-        $this->assertSame(50000, $result['service_dp_amount']);
-        $this->assertSame(150000, $result['remaining_service_amount']);
+        $this->assertSame(100000, $result['service_dp_amount']);
+        $this->assertSame(100000, $result['remaining_service_amount']);
         $this->assertSame(315000, $result['grand_total']);
-        $this->assertSame(165000, $result['payment_amount']);
+        $this->assertSame(215000, $result['payment_amount']);
     }
 
 }

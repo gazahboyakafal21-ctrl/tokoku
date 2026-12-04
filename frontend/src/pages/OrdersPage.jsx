@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  ArrowLeft, ArrowRight, Ban, Box, CheckCircle2, Clock3, CreditCard,
+  ArrowDownToLine, ArrowLeft, ArrowRight, Ban, Box, CheckCircle2, Clock3, CreditCard,
   LoaderCircle, PackageCheck, PackageOpen, RefreshCw, ShoppingBag, Truck, XCircle,
 } from 'lucide-react'
 import api from '../lib/api'
@@ -57,6 +57,7 @@ export default function OrdersPage() {
   const [actionError, setActionError] = useState('')
   const [actionMessage, setActionMessage] = useState('')
   const [cancellingOrderId, setCancellingOrderId] = useState(null)
+  const [downloadingDeliverableId, setDownloadingDeliverableId] = useState(null)
   const [page, setPage] = useState(1)
   const [pagination, setPagination] = useState({ current_page: 1, last_page: 1, per_page: 20, total: 0 })
 
@@ -144,6 +145,29 @@ export default function OrdersPage() {
       if (requestError.response?.status === 409) loadOrders()
     } finally {
       setCancellingOrderId(null)
+    }
+  }
+
+  const downloadDeliverable = async (deliverable) => {
+    setDownloadingDeliverableId(deliverable.id)
+    setActionError('')
+    try {
+      const { data } = await api.get(
+        `/service-deliverables/${deliverable.id}/download`,
+        { responseType: 'blob' },
+      )
+      const url = URL.createObjectURL(data)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = deliverable.original_filename
+      document.body.append(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(url)
+    } catch (requestError) {
+      setActionError(requestError.response?.data?.message || 'File hasil layanan gagal diunduh.')
+    } finally {
+      setDownloadingDeliverableId(null)
     }
   }
 
@@ -243,15 +267,52 @@ export default function OrdersPage() {
                         <small>{sellerOrder.seller_order_number}</small>
                       </div>
                       {(sellerOrder.items || []).map((item) => (
-                        <div className="order-item" key={item.id}>
-                          <span className="order-item-icon">
-                            {item.listing_type === 'service' ? <PackageCheck size={18} /> : <Box size={18} />}
-                          </span>
-                          <div className="order-item-copy">
-                            <strong>{item.listing_title}</strong>
-                            <span>{item.quantity} barang · {formatPrice(item.unit_price)}</span>
+                        <div key={item.id}>
+                          <div className="order-item">
+                            <span className="order-item-icon">
+                              {item.listing_type === 'service' ? <PackageCheck size={18} /> : <Box size={18} />}
+                            </span>
+                            <div className="order-item-copy">
+                              <strong>{item.listing_title}</strong>
+                              <span>{item.quantity} barang · {formatPrice(item.unit_price)}</span>
+                            </div>
+                            <strong className="order-item-subtotal">{formatPrice(item.subtotal)}</strong>
                           </div>
-                          <strong className="order-item-subtotal">{formatPrice(item.subtotal)}</strong>
+                          {item.service_order && (
+                            <div className="order-service-delivery">
+                              <span>
+                                DP {Number(item.service_order.dp_percentage)}%:
+                                {' '}{item.service_order.milestones?.find((milestone) => milestone.milestone_type === 'dp')?.payment_status === 'paid' ? 'dibayar' : 'menunggu'}
+                                {' · '}Pelunasan: {item.service_order.milestones?.find((milestone) => milestone.milestone_type === 'final')?.payment_status === 'paid' ? 'lunas' : formatPrice(item.service_order.remaining_amount)}
+                              </span>
+                              {item.service_order.deliverables?.map((deliverable) => (
+                                deliverable.status === 'released' ? (
+                                  <button
+                                    type="button"
+                                    key={deliverable.id}
+                                    onClick={() => downloadDeliverable(deliverable)}
+                                    disabled={downloadingDeliverableId === deliverable.id}
+                                  >
+                                    <ArrowDownToLine size={15} />
+                                    {downloadingDeliverableId === deliverable.id
+                                      ? 'Mengunduh...'
+                                      : `Unduh ${deliverable.original_filename}`}
+                                  </button>
+                                ) : (
+                                  <span key={deliverable.id}>Hasil siap setelah pelunasan.</span>
+                                )
+                              ))}
+                              {item.service_order.status === 'delivered'
+                                && item.service_order.milestones?.some((milestone) => (
+                                  milestone.milestone_type === 'final' && milestone.payment_status !== 'paid'
+                                ))
+                                && (
+                                  <Link to={`/payment/${order.id}`} className="order-service-pay-link">
+                                    <CreditCard size={14} /> Bayar sisa layanan
+                                  </Link>
+                                )}
+                            </div>
+                          )}
                         </div>
                       ))}
                     </section>
@@ -263,6 +324,8 @@ export default function OrdersPage() {
                       <small>
                         {order.payment_status === 'paid'
                           ? 'Lunas'
+                          : order.payment_status === 'partially_paid'
+                            ? 'DP dibayar · menunggu pelunasan'
                           : order.payment_status === 'pending'
                             ? 'Menunggu'
                             : order.payment_status === 'failed'

@@ -8,6 +8,8 @@ use App\Models\Payment;
 use App\Models\PaymentTransferProof;
 use App\Models\PlatformSetting;
 use App\Services\CheckoutVoucherResolver;
+use App\Services\ServiceOrderPaymentSettlement;
+use App\Services\SellerWalletService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -64,9 +66,10 @@ class ManualTransferController extends Controller
 
         if (
             !$payment
+            || $payment->provider !== 'manual_transfer'
             || $payment->status !== 'pending'
-            || $order->status !== 'pending'
-            || $order->payment_status !== 'pending'
+            || $order->status === 'cancelled'
+            || (!$payment->service_milestone_id && $order->payment_status !== 'pending')
             || ($payment->expired_at && $payment->expired_at->isPast())
         ) {
             return response()->json([
@@ -83,9 +86,9 @@ class ManualTransferController extends Controller
                 $lockedPayment = Payment::query()->lockForUpdate()->findOrFail($payment->id);
 
                 if (
-                    $lockedOrder->payment_status !== 'pending'
-                    || $lockedOrder->status !== 'pending'
+                    $lockedOrder->status === 'cancelled'
                     || $lockedPayment->status !== 'pending'
+                    || (!$lockedPayment->service_milestone_id && $lockedOrder->payment_status !== 'pending')
                     || ($lockedPayment->expired_at && $lockedPayment->expired_at->isPast())
                 ) {
                     abort(409, 'Status pembayaran sudah berubah. Bukti tidak dapat diunggah.');
@@ -198,10 +201,12 @@ class ManualTransferController extends Controller
     public function approve(
         Request $request,
         CheckoutVoucherResolver $voucherResolver,
+        ServiceOrderPaymentSettlement $paymentSettlement,
+        SellerWalletService $wallets,
         int $proofId
     ): JsonResponse
     {
-        DB::transaction(function () use ($request, $proofId, $voucherResolver) {
+        DB::transaction(function () use ($request, $proofId, $voucherResolver, $paymentSettlement, $wallets) {
             $proof = PaymentTransferProof::query()
                 ->lockForUpdate()
                 ->findOrFail($proofId);
@@ -219,8 +224,7 @@ class ManualTransferController extends Controller
                 || $payment->provider !== 'manual_transfer'
                 || $payment->status !== 'pending'
                 || ($payment->expired_at && $payment->expired_at->isPast())
-                || $order->status !== 'pending'
-                || $order->payment_status !== 'pending'
+                || $order->status === 'cancelled'
             ) {
                 abort(409, 'Pembayaran tidak lagi dapat disetujui.');
             }
@@ -238,8 +242,14 @@ class ManualTransferController extends Controller
                 'provider_reference' => 'MANUAL-'.$proof->id,
             ]);
 
-            $order->update(['payment_status' => 'paid']);
-            $voucherResolver->markUsedForOrder((int) $order->id);
+            $order = $paymentSettlement->settle($payment);
+            if (! $payment->service_milestone_id) {
+                $voucherResolver->markUsedForOrder((int) $order->id);
+            }
+            $order->load('sellerOrders.commission', 'sellerOrders.order');
+            foreach ($order->sellerOrders as $sellerOrder) {
+                $wallets->creditCompletedOrder($sellerOrder);
+            }
         });
 
         return response()->json([

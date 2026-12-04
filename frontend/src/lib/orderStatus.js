@@ -17,7 +17,8 @@ export function getOrderStatus(order) {
     return 'cancelled'
   }
 
-  if (order.payment_status !== 'paid') return 'awaiting_payment'
+  if (order.payment_status === 'pending') return 'awaiting_payment'
+  if (!['paid', 'partially_paid'].includes(order.payment_status)) return 'awaiting_payment'
   if (sellerOrders.length > 0 && sellerOrders.every(({ status }) => status === 'completed')) {
     return 'completed'
   }

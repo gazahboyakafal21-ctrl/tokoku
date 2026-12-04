@@ -3,14 +3,20 @@
 namespace Tests\Feature;
 
 use App\Models\Order;
+use App\Models\OrderItem;
 use App\Models\Payment;
+use App\Models\PaymentGatewayConfig;
 use App\Models\PaymentTransferProof;
+use App\Models\PlatformSetting;
+use App\Models\ServiceOrder;
+use App\Models\SellerOrder;
 use App\Models\User;
 use App\Models\VoucherClaim;
 use App\Models\Voucher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -103,6 +109,88 @@ class ManualTransferPaymentTest extends TestCase
                     'application/pdf'
                 ),
             ]);
+    }
+
+    private function pendingServiceTransfer(
+        User $buyer,
+        User $seller,
+        string $provider = 'manual_transfer'
+    ): array
+    {
+        $shop = $seller->shop()->create([
+            'name' => 'Toko Layanan',
+            'slug' => 'toko-layanan-'.$seller->id,
+            'description' => 'Toko untuk layanan test',
+            'status' => 'active',
+            'province' => 'JAWA BARAT',
+            'city' => 'KOTA SERANG',
+            'district' => 'SERANG',
+            'subdistrict' => 'CIPARE',
+            'postal_code' => '42111',
+            'address_line' => 'Jl. Test',
+        ]);
+        $order = Order::query()->create([
+            'user_id' => $buyer->id,
+            'order_number' => 'ORD-'.Str::upper(Str::random(16)),
+            'subtotal' => 100000,
+            'grand_total' => 100000,
+            'payment_status' => 'pending',
+            'status' => 'pending',
+        ]);
+        $sellerOrder = SellerOrder::query()->create([
+            'order_id' => $order->id,
+            'shop_id' => $shop->id,
+            'seller_user_id' => $seller->id,
+            'seller_order_number' => 'SO-'.Str::upper(Str::random(16)),
+            'shop_name' => $shop->name,
+            'subtotal' => 100000,
+            'total_amount' => 100000,
+            'status' => 'pending',
+        ]);
+        $item = OrderItem::query()->create([
+            'seller_order_id' => $sellerOrder->id,
+            'listing_type' => 'service',
+            'listing_title' => 'Desain logo',
+            'quantity' => 1,
+            'unit_price' => 100000,
+            'subtotal' => 100000,
+        ]);
+        $serviceOrder = ServiceOrder::query()->create([
+            'order_item_id' => $item->id,
+            'seller_user_id' => $seller->id,
+            'buyer_user_id' => $buyer->id,
+            'agreed_price' => 100000,
+            'dp_percentage' => 50,
+            'dp_amount' => 50000,
+            'remaining_amount' => 50000,
+            'free_revision_limit' => 0,
+            'agreed_scope' => 'Desain logo sesuai brief.',
+            'status' => 'awaiting_dp',
+        ]);
+        $dp = $serviceOrder->milestones()->create([
+            'milestone_type' => 'dp',
+            'amount' => 50000,
+            'payment_status' => 'pending',
+        ]);
+        $final = $serviceOrder->milestones()->create([
+            'milestone_type' => 'final',
+            'amount' => 50000,
+            'payment_status' => 'pending',
+        ]);
+        $payment = Payment::query()->create([
+            'order_id' => $order->id,
+            'payment_number' => 'PAY-'.Str::upper(Str::random(16)),
+            'provider' => $provider,
+            'provider_reference' => $order->order_number,
+            'amount' => 50000,
+            'currency' => 'IDR',
+            'payment_method' => $provider === 'midtrans' ? 'snap' : 'bank_transfer',
+            'status' => 'pending',
+            'expired_at' => now()->addDay(),
+            'provider_response' => [],
+        ]);
+
+        return [$order, $sellerOrder, $serviceOrder, $dp, $final, $payment];
     }
 
     public function test_admin_can_configure_manual_transfer_account_and_buyer_can_read_instructions(): void
@@ -230,6 +318,141 @@ class ManualTransferPaymentTest extends TestCase
         $this->actingAs($admin, 'sanctum')
             ->postJson("/api/admin/manual-transfers/proofs/{$proofId}/approve")
             ->assertStatus(409);
+    }
+
+    public function test_service_dp_stays_partial_until_uploaded_deliverable_is_fully_paid(): void
+    {
+        Storage::fake('local');
+        $buyer = $this->member();
+        $seller = $this->member();
+        $admin = $this->admin();
+        [$order, $sellerOrder, $serviceOrder, $dp, $final] = $this->pendingServiceTransfer($buyer, $seller);
+
+        $initialProofId = $this->upload($buyer, $order)->assertCreated()->json('proof.id');
+        $this->actingAs($admin, 'sanctum')
+            ->postJson("/api/admin/manual-transfers/proofs/{$initialProofId}/approve")
+            ->assertOk();
+
+        $this->assertSame('partially_paid', $order->fresh()->payment_status);
+        $this->assertSame('paid', $dp->fresh()->payment_status);
+        $this->assertSame('pending', $final->fresh()->payment_status);
+        $this->assertSame('in_progress', $serviceOrder->fresh()->status);
+
+        $deliverableResponse = $this->actingAs($seller, 'sanctum')
+            ->post('/api/seller/service-orders/'.$serviceOrder->id.'/deliverables', [
+                'file' => UploadedFile::fake()->create('hasil-desain.pdf', 20, 'application/pdf'),
+            ])
+            ->assertCreated()
+            ->assertJsonPath('deliverable.status', 'uploaded');
+        $deliverableId = $deliverableResponse->json('deliverable.id');
+
+        $this->actingAs($buyer, 'sanctum')
+            ->get("/api/service-deliverables/{$deliverableId}/download")
+            ->assertNotFound();
+
+        PlatformSetting::query()->create([
+            'setting_key' => 'manual_transfer_account',
+            'setting_value' => [
+                'bank_name' => 'Bank Test',
+                'account_number' => '1234567890',
+                'account_holder' => 'SiTOKO',
+            ],
+        ]);
+        $finalPaymentResponse = $this->actingAs($buyer, 'sanctum')
+            ->postJson("/api/service-orders/{$serviceOrder->id}/final-payment")
+            ->assertOk()
+            ->assertJsonPath('payment.amount', '50000.00');
+        $finalPaymentId = $finalPaymentResponse->json('payment.id');
+
+        $finalProofId = $this->upload($buyer, $order)
+            ->assertCreated()
+            ->json('proof.id');
+        $this->actingAs($admin, 'sanctum')
+            ->postJson("/api/admin/manual-transfers/proofs/{$finalProofId}/approve")
+            ->assertOk();
+
+        $this->assertSame('paid', $order->fresh()->payment_status);
+        $this->assertSame('paid', $final->fresh()->payment_status);
+        $this->assertSame('completed', $serviceOrder->fresh()->status);
+        $this->assertSame('completed', $sellerOrder->fresh()->status);
+        $this->assertSame('released', $serviceOrder->deliverables()->findOrFail($deliverableId)->status);
+        $this->assertSame('paid', Payment::query()->findOrFail($finalPaymentId)->status);
+
+        $this->actingAs($buyer, 'sanctum')
+            ->get("/api/service-deliverables/{$deliverableId}/download")
+            ->assertOk();
+    }
+
+    public function test_midtrans_final_payment_is_a_separate_milestone_before_file_release(): void
+    {
+        Storage::fake('local');
+        PaymentGatewayConfig::query()->create([
+            'provider' => 'midtrans',
+            'display_name' => 'Midtrans',
+            'environment' => 'sandbox',
+            'is_active' => true,
+            'credentials' => ['server_key' => 'sandbox-service-key'],
+            'payment_methods' => ['snap'],
+        ]);
+        Http::fake([
+            'https://app.sandbox.midtrans.com/snap/v1/transactions' => Http::response([
+                'token' => 'final-service-token',
+                'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v2/vtweb/final-service-token',
+            ], 201),
+        ]);
+
+        $buyer = $this->member();
+        $seller = $this->member();
+        [$order, , $serviceOrder, $dp, $final] = $this->pendingServiceTransfer($buyer, $seller, 'midtrans');
+        $initialPayment = $order->payments()->firstOrFail();
+        $initialPayload = [
+            'order_id' => $order->order_number,
+            'transaction_id' => 'MIDTRANS-DP-TRANSACTION',
+            'transaction_status' => 'settlement',
+            'status_code' => '200',
+            'gross_amount' => '50000.00',
+            'payment_type' => 'bank_transfer',
+        ];
+        $initialPayload['signature_key'] = hash(
+            'sha512',
+            $initialPayload['order_id'].$initialPayload['status_code'].$initialPayload['gross_amount'].'sandbox-service-key'
+        );
+
+        $this->postJson('/api/payments/midtrans/notification', $initialPayload)->assertOk();
+        $this->assertSame('partially_paid', $order->fresh()->payment_status);
+        $this->assertSame('paid', $dp->fresh()->payment_status);
+
+        $this->actingAs($seller, 'sanctum')
+            ->post('/api/seller/service-orders/'.$serviceOrder->id.'/deliverables', [
+                'file' => UploadedFile::fake()->create('hasil-final.pdf', 20, 'application/pdf'),
+            ])
+            ->assertCreated();
+
+        $finalResponse = $this->actingAs($buyer, 'sanctum')
+            ->postJson("/api/service-orders/{$serviceOrder->id}/final-payment")
+            ->assertOk()
+            ->assertJsonPath('payment_url', 'https://app.sandbox.midtrans.com/snap/v2/vtweb/final-service-token');
+        $finalPaymentNumber = $finalResponse->json('payment.payment_number');
+        $finalPayload = [
+            'order_id' => $finalPaymentNumber,
+            'transaction_id' => 'MIDTRANS-FINAL-TRANSACTION',
+            'transaction_status' => 'settlement',
+            'status_code' => '200',
+            'gross_amount' => '50000.00',
+            'payment_type' => 'bank_transfer',
+        ];
+        $finalPayload['signature_key'] = hash(
+            'sha512',
+            $finalPayload['order_id'].$finalPayload['status_code'].$finalPayload['gross_amount'].'sandbox-service-key'
+        );
+
+        $this->postJson('/api/payments/midtrans/notification', $finalPayload)->assertOk();
+
+        $this->assertSame('paid', $order->fresh()->payment_status);
+        $this->assertSame('paid', $final->fresh()->payment_status);
+        $this->assertSame('paid', $initialPayment->fresh()->status);
+        $this->assertSame('completed', $serviceOrder->fresh()->status);
+        $this->assertSame('released', $serviceOrder->deliverables()->firstOrFail()->status);
     }
 
     public function test_admin_rejection_keeps_payment_pending_and_buyer_can_resubmit(): void

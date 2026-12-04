@@ -319,6 +319,41 @@
   white-space: nowrap;
 }
 
+.order-service-delivery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 0 0 10px 44px;
+  color: #65738a;
+  font-size: 10px;
+}
+
+.order-service-delivery button,
+.order-service-pay-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 9px;
+  border: 1px solid #dfe7f2;
+  border-radius: 7px;
+  background: #f5f8ff;
+  color: #315c91;
+  font-size: 10px;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.order-service-pay-link {
+  color: #315c91;
+  text-decoration: none;
+}
+
+.order-service-delivery button:disabled {
+  opacity: .6;
+  cursor: wait;
+}
+
 .order-card-footer {
   border-top: 1px solid #edf0f5;
   background: #fbfcfe;

@@ -15,11 +15,14 @@ use App\Models\PlatformSetting;
 use App\Models\Refund;
 use App\Models\SellerOrder;
 use App\Models\SellerOrderStatusHistory;
+use App\Models\ServiceOrder;
+use App\Models\ServiceOrderStatusHistory;
 use App\Models\Shop;
 use App\Services\MidtransService;
 use App\Services\CheckoutPriceCalculator;
 use App\Services\CheckoutShippingResolver;
 use App\Services\CheckoutVoucherResolver;
+use App\Services\ServiceOrderPaymentSettlement;
 use App\Services\SellerWalletService;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\JsonResponse;
@@ -37,7 +40,8 @@ class OrderController extends Controller
             ->where('user_id', $request->user()->id)
             ->with([
                 'sellerOrders.shop:id,name,slug',
-                'sellerOrders.items',
+                'sellerOrders.items.serviceOrder.milestones',
+                'sellerOrders.items.serviceOrder.deliverables',
                 'payments.transferProofs',
             ])
             ->latest()
@@ -57,7 +61,8 @@ class OrderController extends Controller
             ->where('user_id', $request->user()->id)
             ->with([
                 'sellerOrders.shop:id,name,slug',
-                'sellerOrders.items',
+                'sellerOrders.items.serviceOrder.milestones',
+                'sellerOrders.items.serviceOrder.deliverables',
                 'sellerOrders.shipments',
                 'payments.transferProofs',
             ])
@@ -218,6 +223,37 @@ class OrderController extends Controller
                         'cart' => ['Stok varian produk "'.$item->listing->title.'" tidak mencukupi.'],
                     ]);
                 }
+            } elseif (
+                $item->listing->type === 'service'
+                && (
+                    $item->listing->serviceDetail?->dp_percentage === null
+                    || (float) $item->listing->serviceDetail->dp_percentage < 30
+                    || (float) $item->listing->serviceDetail->dp_percentage > 70
+                )
+            ) {
+                throw ValidationException::withMessages([
+                    'cart' => [
+                        'Seller harus mengatur DP layanan antara 30% dan 70% sebelum layanan dapat dipesan.',
+                    ],
+                ]);
+            }
+
+            if ($item->listing->type === 'service') {
+                $servicePrice = (int) round(
+                    (float) $item->listing->price * $item->quantity,
+                    0,
+                    PHP_ROUND_HALF_UP
+                );
+                $dpAmount = (int) round(
+                    $servicePrice * (float) $item->listing->serviceDetail->dp_percentage / 100,
+                    0,
+                    PHP_ROUND_HALF_UP
+                );
+                if ($servicePrice <= 1 || $dpAmount < 1 || $dpAmount >= $servicePrice) {
+                    throw ValidationException::withMessages([
+                        'cart' => ['Harga layanan harus cukup untuk membagi DP dan pelunasan menjadi nominal positif.'],
+                    ]);
+                }
             }
         }
 
@@ -372,7 +408,11 @@ class OrderController extends Controller
 
             foreach ($grouped as $shopId => $shopItems) {
                 $listing = $shopItems->first()->listing;
-                $shopSubtotal = $shopItems->sum(fn ($item) => (float) $item->listing->price * $item->quantity);
+                $shopSubtotal = $shopItems->sum(fn ($item) => (int) round(
+                    (float) $item->listing->price * $item->quantity,
+                    0,
+                    PHP_ROUND_HALF_UP
+                ));
                 $sellerShipping = $shippingBreakdown['by_shop'][(int) $shopId] ?? null;
 
                 $sellerOrder = SellerOrder::create([
@@ -397,17 +437,62 @@ class OrderController extends Controller
                 ]);
 
                 foreach ($shopItems as $item) {
-                    $sellerOrder->items()->create([
+                    $orderItem = $sellerOrder->items()->create([
                         'listing_id' => $item->listing_id,
                         'listing_type' => $item->listing->type,
                         'listing_title' => $item->listing->title,
                         'quantity' => $item->quantity,
                         'unit_price' => $item->listing->price,
-                        'subtotal' => (float) $item->listing->price * $item->quantity,
+                        'subtotal' => (int) round(
+                            (float) $item->listing->price * $item->quantity,
+                            0,
+                            PHP_ROUND_HALF_UP
+                        ),
                         'attributes' => $item->variant
                             ? ['variant_id' => $item->variant->id] + $item->variant->attributes
                             : [],
                     ]);
+
+                    if ($item->listing->type === 'service') {
+                        $serviceSubtotal = (int) round((float) $orderItem->subtotal);
+                        $dpPercentage = (float) $item->listing->serviceDetail->dp_percentage;
+                        $dpAmount = (int) round(
+                            $serviceSubtotal * $dpPercentage / 100,
+                            0,
+                            PHP_ROUND_HALF_UP
+                        );
+                        $serviceOrder = ServiceOrder::query()->create([
+                            'order_item_id' => $orderItem->id,
+                            'seller_user_id' => $sellerOrder->seller_user_id,
+                            'buyer_user_id' => $request->user()->id,
+                            'agreed_price' => $serviceSubtotal,
+                            'dp_percentage' => $dpPercentage,
+                            'dp_amount' => $dpAmount,
+                            'remaining_amount' => $serviceSubtotal - $dpAmount,
+                            'free_revision_limit' => $item->listing->serviceDetail->free_revision_limit,
+                            'agreed_scope' => $item->listing->description,
+                            'status' => 'awaiting_dp',
+                        ]);
+                        $serviceOrder->milestones()->createMany([
+                            [
+                                'milestone_type' => 'dp',
+                                'amount' => $dpAmount,
+                                'payment_status' => 'pending',
+                            ],
+                            [
+                                'milestone_type' => 'final',
+                                'amount' => $serviceSubtotal - $dpAmount,
+                                'payment_status' => 'pending',
+                            ],
+                        ]);
+                        ServiceOrderStatusHistory::query()->create([
+                            'service_order_id' => $serviceOrder->id,
+                            'actor_user_id' => $request->user()->id,
+                            'old_status' => null,
+                            'new_status' => 'awaiting_dp',
+                            'note' => 'Pesanan layanan dibuat dan menunggu pembayaran DP.',
+                        ]);
+                    }
 
                     if ($item->listing->type === 'product') {
                         if ($item->variant) {
@@ -637,9 +722,10 @@ class OrderController extends Controller
 
     private function attachPaymentActionData(Order $order): void
     {
-        $payment = $order->payments->first(
-            fn (Payment $payment) => $payment->status === 'pending'
-        );
+        $payment = $order->payments
+            ->where('status', 'pending')
+            ->sortByDesc('id')
+            ->first();
         $providerResponse = $payment?->provider_response;
         $redirectUrl = is_array($providerResponse)
             ? ($providerResponse['redirect_url'] ?? null)
@@ -655,7 +741,7 @@ class OrderController extends Controller
         $canCancel = $order->status === 'pending'
             && $order->payment_status === 'pending'
             && $payment?->status === 'pending';
-        $canContinuePayment = $canCancel
+        $canContinuePayment = $payment?->status === 'pending'
             && $payment->expired_at?->isFuture()
             && $isMidtransSnapUrl;
 
@@ -715,7 +801,8 @@ class OrderController extends Controller
         Request $request,
         MidtransService $midtrans,
         SellerWalletService $wallets,
-        CheckoutVoucherResolver $voucherResolver
+        CheckoutVoucherResolver $voucherResolver,
+        ServiceOrderPaymentSettlement $paymentSettlement
     ): JsonResponse
     {
         $payload = $request->all();
@@ -727,7 +814,10 @@ class OrderController extends Controller
         $payment = is_string($orderNumber)
             ? Payment::query()
                 ->where('provider', 'midtrans')
-                ->whereHas('order', fn ($query) => $query->where('order_number', $orderNumber))
+                ->where(fn ($query) => $query
+                    ->where('provider_reference', $orderNumber)
+                    ->orWhere('payment_number', $orderNumber)
+                    ->orWhereHas('order', fn ($orderQuery) => $orderQuery->where('order_number', $orderNumber)))
                 ->first()
             : null;
         if (! $payment) {
@@ -749,7 +839,14 @@ class OrderController extends Controller
             (string) ($payload['gross_amount'] ?? ''),
         ]));
 
-        DB::transaction(function () use ($payload, $payment, $eventId, $wallets, $voucherResolver) {
+        DB::transaction(function () use (
+            $payload,
+            $payment,
+            $eventId,
+            $wallets,
+            $voucherResolver,
+            $paymentSettlement
+        ) {
             $payment = Payment::query()->lockForUpdate()->findOrFail($payment->id);
             $event = PaymentWebhookEvent::query()->firstOrCreate(
                 ['provider' => 'midtrans', 'event_id' => $eventId],
@@ -808,8 +905,10 @@ class OrderController extends Controller
                         'payment_method' => $payload['payment_type'] ?? $payment->payment_method,
                         'paid_at' => now(),
                     ]);
-                    $order->update(['payment_status' => 'paid']);
-                    $voucherResolver->markUsedForOrder((int) $order->id);
+                    $order = $paymentSettlement->settle($payment);
+                    if (! $payment->service_milestone_id) {
+                        $voucherResolver->markUsedForOrder((int) $order->id);
+                    }
                     $order->load('sellerOrders.commission', 'sellerOrders.order');
                     foreach ($order->sellerOrders as $sellerOrder) {
                         $wallets->creditCompletedOrder($sellerOrder);
@@ -817,7 +916,9 @@ class OrderController extends Controller
                 } elseif (in_array($transactionStatus, ['deny', 'cancel', 'expire'], true)
                     && $payment->status !== 'paid') {
                     $payment->update(['status' => 'failed']);
-                    $this->cancelLockedOrder($order, $voucherResolver);
+                    if (! $payment->service_milestone_id) {
+                        $this->cancelLockedOrder($order, $voucherResolver);
+                    }
                 }
 
                 $event->update([
@@ -839,7 +940,14 @@ class OrderController extends Controller
 
         $orders = SellerOrder::query()
             ->where('shop_id', $shop->id)
-            ->with(['order.user:id,name,email', 'items', 'shipments', 'statusHistories'])
+            ->with([
+                'order.user:id,name,email',
+                'items.serviceOrder.milestones',
+                'items.serviceOrder.deliverables',
+                'items',
+                'shipments',
+                'statusHistories',
+            ])
             ->latest()
             ->paginate(20);
 
@@ -878,9 +986,23 @@ class OrderController extends Controller
 
             if (
                 in_array($validated['status'], ['processing', 'shipped', 'completed'], true)
-                && $sellerOrder->order?->payment_status !== 'paid'
+                && ! in_array($sellerOrder->order?->payment_status, ['paid', 'partially_paid'], true)
             ) {
                 abort(422, 'Pesanan hanya dapat diproses setelah pembayaran terkonfirmasi.');
+            }
+
+            $hasServiceItems = $sellerOrder->items()->where('listing_type', 'service')->exists();
+            $hasProductItems = $sellerOrder->items()->where('listing_type', 'product')->exists();
+            if ($hasServiceItems && ! $hasProductItems && $validated['status'] === 'shipped') {
+                abort(422, 'Pesanan layanan diselesaikan dengan mengunggah file hasil, bukan mengirim barang.');
+            }
+            if (
+                $hasServiceItems
+                && ! $hasProductItems
+                && $validated['status'] === 'completed'
+                && $sellerOrder->serviceOrders()->where('status', '!=', 'completed')->exists()
+            ) {
+                abort(422, 'Layanan baru dapat diselesaikan setelah customer melunasi pembayaran.');
             }
 
             if ($sellerOrder->status === 'completed' && $validated['status'] !== 'completed') {

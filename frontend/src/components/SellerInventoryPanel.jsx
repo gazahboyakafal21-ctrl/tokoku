@@ -42,6 +42,9 @@ export default function SellerInventoryPanel({ shop }) {
   const [categories, setCategories] = useState([])
   const [listings, setListings] = useState([])
   const [orders, setOrders] = useState([])
+  const [serviceDpValues, setServiceDpValues] = useState({})
+  const [deliverableFiles, setDeliverableFiles] = useState({})
+  const [uploadingServiceOrderId, setUploadingServiceOrderId] = useState(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [showForm, setShowForm] = useState(false)
@@ -235,6 +238,52 @@ export default function SellerInventoryPanel({ shop }) {
       await loadData()
     } catch (err) {
       setError(err.response?.data?.message || 'Status gagal diperbarui.')
+    }
+  }
+
+  const updateServiceDp = async (listing) => {
+    const dpPercentage = serviceDpValues[listing.id]
+    if (!dpPercentage || Number(dpPercentage) < 30 || Number(dpPercentage) > 70) {
+      setError('DP layanan harus diatur antara 30% dan 70%.')
+      return
+    }
+
+    setError('')
+    setNotice('')
+    try {
+      await api.put(`/seller/listings/${listing.id}`, { dp_percentage: Number(dpPercentage) })
+      setNotice('Persentase DP layanan berhasil disimpan.')
+      await loadData()
+    } catch (err) {
+      setError(err.response?.data?.message || 'Persentase DP layanan gagal disimpan.')
+    }
+  }
+
+  const uploadServiceDeliverable = async (serviceOrder) => {
+    const file = deliverableFiles[serviceOrder.id]
+    if (!file) {
+      setError('Pilih file hasil layanan terlebih dahulu.')
+      return
+    }
+
+    setUploadingServiceOrderId(serviceOrder.id)
+    setError('')
+    setNotice('')
+    try {
+      const payload = new FormData()
+      payload.append('file', file)
+      const { data } = await api.post(
+        `/seller/service-orders/${serviceOrder.id}/deliverables`,
+        payload,
+        { headers: { 'Content-Type': 'multipart/form-data' } },
+      )
+      setNotice(data.message || 'File hasil layanan berhasil diunggah.')
+      setDeliverableFiles((current) => ({ ...current, [serviceOrder.id]: null }))
+      await loadData()
+    } catch (err) {
+      setError(err.response?.data?.message || 'File hasil layanan gagal diunggah.')
+    } finally {
+      setUploadingServiceOrderId(null)
     }
   }
 
@@ -437,8 +486,8 @@ export default function SellerInventoryPanel({ shop }) {
             ) : (
               <>
                 <label>
-                  Uang muka (%)
-                  <input name="dp_percentage" type="number" min="0" max="100" step="0.01" value={form.dp_percentage} onChange={updateForm} />
+                  Uang muka (30–70%) <span>*</span>
+                  <input name="dp_percentage" type="number" min="30" max="70" step="0.01" value={form.dp_percentage} onChange={updateForm} required />
                 </label>
                 <label>
                   Revisi gratis
@@ -658,6 +707,13 @@ export default function SellerInventoryPanel({ shop }) {
                 <p>{listing.category?.name || 'Tanpa kategori'} · {listing.type === 'product' ? 'Produk' : 'Layanan'}</p>
                 {listing.product_detail?.brand && <small>Merek: {listing.product_detail.brand}</small>}
                 {listing.product_detail && <small>Stok: {listing.product_detail.stock}</small>}
+                {listing.type === 'service' && (
+                  <small>
+                    DP: {listing.service_detail?.dp_percentage
+                      ? `${Number(listing.service_detail.dp_percentage)}%`
+                      : 'Belum diatur'}
+                  </small>
+                )}
                 {listing.variants?.length > 0 && (
                   <small>
                     Varian: {[...new Set(listing.variants.flatMap((variant) => Object.values(variant.attributes || {})))].join(', ')}
@@ -665,6 +721,25 @@ export default function SellerInventoryPanel({ shop }) {
                 )}
               </div>
               <strong>Rp{Number(listing.price).toLocaleString('id-ID')}</strong>
+              {listing.type === 'service' && !listing.service_detail?.dp_percentage && (
+                <div className="seller-service-dp">
+                  <label htmlFor={`service-dp-${listing.id}`}>Atur DP 30–70%</label>
+                  <input
+                    id={`service-dp-${listing.id}`}
+                    type="number"
+                    min="30"
+                    max="70"
+                    step="0.01"
+                    value={serviceDpValues[listing.id] || ''}
+                    onChange={(event) => setServiceDpValues((current) => ({
+                      ...current,
+                      [listing.id]: event.target.value,
+                    }))}
+                    required
+                  />
+                  <button type="button" onClick={() => updateServiceDp(listing)}>Simpan DP</button>
+                </div>
+              )}
               <div className="seller-listing-actions">
                 {listing.status !== 'active' ? (
                   <button type="button" onClick={() => updateListingStatus(listing, 'active')}>Aktifkan</button>
@@ -701,15 +776,59 @@ export default function SellerInventoryPanel({ shop }) {
                     </small>
                   )
                 })}
+                  {order.items?.filter((item) => item.service_order).map((item) => {
+                    const serviceOrder = item.service_order
+                    const dpPaid = serviceOrder.milestones?.some(
+                      (milestone) => milestone.milestone_type === 'dp' && milestone.payment_status === 'paid',
+                    )
+                    const finalPaid = serviceOrder.milestones?.some(
+                      (milestone) => milestone.milestone_type === 'final' && milestone.payment_status === 'paid',
+                    )
+                    return (
+                      <div className="seller-service-delivery" key={`delivery-${serviceOrder.id}`}>
+                        <strong>{item.listing_title} · {serviceOrder.status === 'delivered' ? 'Hasil menunggu pelunasan' : 'Pengerjaan layanan'}</strong>
+                        <small>
+                          DP {Number(serviceOrder.dp_percentage)}% dibayar · Sisa Rp
+                          {Number(serviceOrder.remaining_amount).toLocaleString('id-ID')}
+                        </small>
+                        {serviceOrder.deliverables?.length > 0 && (
+                          <small>{serviceOrder.deliverables.length} file hasil diunggah</small>
+                        )}
+                        {dpPaid && !finalPaid && (
+                          <div>
+                            <input
+                              type="file"
+                              accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.txt,.rtf,.odt,.ods,.odp,.csv,.jpg,.jpeg,.png,.webp"
+                              onChange={(event) => setDeliverableFiles((current) => ({
+                                ...current,
+                                [serviceOrder.id]: event.target.files?.[0] || null,
+                              }))}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => uploadServiceDeliverable(serviceOrder)}
+                              disabled={uploadingServiceOrderId === serviceOrder.id}
+                            >
+                              {uploadingServiceOrderId === serviceOrder.id
+                                ? 'Mengunggah...'
+                                : serviceOrder.deliverables?.length ? 'Unggah revisi hasil' : 'Unggah hasil layanan'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
               </div>
               <span className={`listing-status ${order.status}`}>{order.status}</span>
               {order.status === 'pending' && (
                 <button type="button" onClick={() => updateOrderStatus(order, 'processing')}>Proses pesanan</button>
               )}
               {order.status === 'processing' && (
-                <button type="button" onClick={() => updateOrderStatus(order, 'shipped')}>Kirim pesanan</button>
+                order.items?.some((item) => item.listing_type === 'product')
+                  ? <button type="button" onClick={() => updateOrderStatus(order, 'shipped')}>Kirim pesanan</button>
+                  : <small>Unggah hasil layanan untuk menunggu pelunasan customer.</small>
               )}
-              {order.status === 'shipped' && (
+              {order.status === 'shipped' && order.items?.some((item) => item.listing_type === 'product') && (
                 <button type="button" onClick={() => updateOrderStatus(order, 'completed')}>Selesaikan</button>
               )}
             </article>

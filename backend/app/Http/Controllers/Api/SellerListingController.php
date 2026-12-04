@@ -80,7 +80,7 @@ class SellerListingController extends Controller
             'variants.*.color' => ['nullable', 'string', 'max:50'],
             'variants.*.stock' => ['required', 'integer', 'min:1', 'max:100000'],
             'weight_grams' => ['nullable', 'integer', 'min:1', 'max:1000000'],
-            'dp_percentage' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'dp_percentage' => ['required_if:type,service', 'numeric', 'min:30', 'max:70'],
             'free_revision_limit' => ['nullable', 'integer', 'min:0', 'max:100'],
             'images' => ['nullable', 'array', 'max:6'],
             'images.*' => ['image', 'mimes:jpg,jpeg,png,webp', 'max:4096'],
@@ -199,7 +199,7 @@ class SellerListingController extends Controller
                 }
             } else {
                 $listing->serviceDetail()->create([
-                    'dp_percentage' => $validated['dp_percentage'] ?? null,
+                    'dp_percentage' => $validated['dp_percentage'],
                     'free_revision_limit' => $validated['free_revision_limit'] ?? 0,
                 ]);
             }
@@ -270,7 +270,7 @@ class SellerListingController extends Controller
             'condition' => ['sometimes', 'in:new,like_new,good,fair'],
             'stock' => ['sometimes', 'integer', 'min:1', 'max:100000'],
             'weight_grams' => ['nullable', 'integer', 'min:1', 'max:1000000'],
-            'dp_percentage' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'dp_percentage' => ['sometimes', 'required', 'numeric', 'min:30', 'max:70'],
             'free_revision_limit' => ['nullable', 'integer', 'min:0', 'max:100'],
         ]);
 
@@ -322,14 +322,15 @@ class SellerListingController extends Controller
                 ]);
             }
 
-            if ($listing->type === 'service' && $listing->serviceDetail) {
-                $listing->serviceDetail()->update([
-                    'dp_percentage' => array_key_exists('dp_percentage', $validated)
-                        ? $validated['dp_percentage']
-                        : $listing->serviceDetail->dp_percentage,
-                    'free_revision_limit' => $validated['free_revision_limit']
-                        ?? $listing->serviceDetail->free_revision_limit,
-                ]);
+            if ($listing->type === 'service') {
+                $serviceDetail = $listing->serviceDetail()->firstOrNew();
+                $serviceDetail->dp_percentage = array_key_exists('dp_percentage', $validated)
+                    ? $validated['dp_percentage']
+                    : $serviceDetail->dp_percentage;
+                $serviceDetail->free_revision_limit = $validated['free_revision_limit']
+                    ?? $serviceDetail->free_revision_limit
+                    ?? 0;
+                $serviceDetail->save();
             }
         });
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import {
   ArrowLeft, CheckCircle2, Clock, Copy, CreditCard, Landmark,
+  QrCode, Smartphone, Store,
   ShieldCheck, Upload, RefreshCw,
   AlertCircle,
 } from 'lucide-react'
@@ -96,10 +97,30 @@ function PaymentPage() {
     }
   })()
   const canUpload = order?.status === 'pending'
-    && order?.payment_status === 'pending'
+    && order?.payment_status !== 'cancelled'
     && payment?.status === 'pending'
+    && payment?.provider === 'manual_transfer'
     && !pendingProof
     && !expired
+  const serviceItems = (order?.seller_orders || [])
+    .flatMap((sellerOrder) => sellerOrder.items || [])
+    .filter((item) => item.service_order)
+
+  const createFinalPayment = async (serviceOrder) => {
+    setError('')
+    setNotice('')
+    try {
+      const { data } = await api.post(`/service-orders/${serviceOrder.id}/final-payment`)
+      if (data.payment_url) {
+        window.location.assign(data.payment_url)
+        return
+      }
+      setNotice(data.message || 'Tagihan pelunasan siap dibayar melalui transfer manual.')
+      await loadData()
+    } catch (err) {
+      setError(err.response?.data?.message || 'Tagihan pelunasan gagal dibuat.')
+    }
+  }
 
   const uploadProof = async (event) => {
     event.preventDefault()
@@ -187,14 +208,55 @@ function PaymentPage() {
           <div>
             <span>Total pembayaran</span>
             <strong className="payment-total">{formatPrice(payment?.amount ?? order.grand_total)}</strong>
+            <small>{payment?.service_milestone_id ? 'Pelunasan layanan' : order.payment_status === 'partially_paid' ? 'Pembayaran awal / DP' : 'Tagihan saat ini'}</small>
           </div>
           <div>
             <span>Status pembayaran</span>
             <strong className={`payment-status ${order.payment_status}`}>
-              {order.payment_status === 'paid' ? 'Lunas' : pendingProof ? 'Menunggu verifikasi' : 'Belum dibayar'}
+              {order.payment_status === 'paid'
+                ? 'Lunas'
+                : pendingProof
+                  ? 'Menunggu verifikasi'
+                  : order.payment_status === 'partially_paid'
+                    ? 'DP dibayar · menunggu pelunasan'
+                    : 'Belum dibayar'}
             </strong>
           </div>
         </section>
+
+        {serviceItems.length > 0 && (
+          <section className="payment-service-milestones">
+            <span className="payment-eyebrow">PEMBAYARAN LAYANAN</span>
+            <h2>DP dan pelunasan</h2>
+            {serviceItems.map((item) => {
+              const serviceOrder = item.service_order
+              const dpMilestone = serviceOrder.milestones?.find((milestone) => milestone.milestone_type === 'dp')
+              const finalMilestone = serviceOrder.milestones?.find((milestone) => milestone.milestone_type === 'final')
+              const hasDeliverable = serviceOrder.deliverables?.some((deliverable) => deliverable.status === 'uploaded')
+              return (
+                <article key={serviceOrder.id}>
+                  <div>
+                    <strong>{item.listing_title}</strong>
+                    <span>DP {Number(serviceOrder.dp_percentage)}% · {formatPrice(serviceOrder.dp_amount)} · {dpMilestone?.payment_status === 'paid' ? 'Dibayar' : 'Menunggu pembayaran'}</span>
+                    <span>Pelunasan · {formatPrice(serviceOrder.remaining_amount)} · {finalMilestone?.payment_status === 'paid' ? 'Lunas' : hasDeliverable ? 'Hasil sudah diunggah, menunggu pelunasan' : 'Menunggu hasil dari seller'}</span>
+                  </div>
+                  {hasDeliverable && finalMilestone?.payment_status !== 'paid' && (
+                    <button type="button" onClick={() => createFinalPayment(serviceOrder)}>
+                      Bayar pelunasan {formatPrice(serviceOrder.remaining_amount)}
+                    </button>
+                  )}
+                  {serviceOrder.deliverables?.map((deliverable) => (
+                    <span className="payment-service-file" key={deliverable.id}>
+                      {deliverable.status === 'released'
+                        ? `File siap diunduh: ${deliverable.original_filename}`
+                        : 'File hasil terkunci sampai pelunasan diterima.'}
+                    </span>
+                  ))}
+                </article>
+              )
+            })}
+          </section>
+        )}
 
         <section className="payment-method-section">
           <div className="payment-section-title">
@@ -215,6 +277,30 @@ function PaymentPage() {
               <CheckCircle2 size={20} className="payment-method-check" />
               <span className="payment-method-label">DIPILIH</span>
             </div>
+            {!isMidtrans && (
+              <>
+                <div className="payment-method-card coming">
+                  <div className="payment-method-icon"><QrCode size={23} /></div>
+                  <div><strong>QRIS</strong><p>Pembayaran melalui pemindaian kode QR</p></div>
+                  <span className="coming-overlay">SEGERA HADIR</span>
+                </div>
+                <div className="payment-method-card coming">
+                  <div className="payment-method-icon"><Smartphone size={23} /></div>
+                  <div><strong>E-Wallet</strong><p>Dompet digital pilihanmu</p></div>
+                  <span className="coming-overlay">SEGERA HADIR</span>
+                </div>
+                <div className="payment-method-card coming">
+                  <div className="payment-method-icon"><CreditCard size={23} /></div>
+                  <div><strong>Kartu Kredit / Debit</strong><p>Pembayaran kartu secara online</p></div>
+                  <span className="coming-overlay">SEGERA HADIR</span>
+                </div>
+                <div className="payment-method-card coming">
+                  <div className="payment-method-icon"><Store size={23} /></div>
+                  <div><strong>Virtual Account / Retail</strong><p>Metode pembayaran otomatis</p></div>
+                  <span className="coming-overlay">SEGERA HADIR</span>
+                </div>
+              </>
+            )}
           </div>
         </section>
 
@@ -223,8 +309,14 @@ function PaymentPage() {
             {order.payment_status === 'paid' ? (
               <div className="payment-proof-state success">
                 <CheckCircle2 size={25} />
-                <strong>Pembayaran telah dikonfirmasi</strong>
-                <p>Terima kasih. Pembayaran pesanan ini sudah diterima SiTOKO.</p>
+                <strong>Seluruh pembayaran telah dikonfirmasi</strong>
+                <p>Terima kasih. Pesanan ini sudah lunas.</p>
+              </div>
+            ) : payment?.status === 'paid' ? (
+              <div className="payment-proof-state success">
+                <CheckCircle2 size={25} />
+                <strong>DP telah dikonfirmasi</strong>
+                <p>Pesanan belum lunas. Bayar sisa tagihan setelah seller mengunggah hasil layanan.</p>
               </div>
             ) : paymentUrl && !expired ? (
               <>
@@ -292,6 +384,12 @@ function PaymentPage() {
                 <CheckCircle2 size={25} />
                 <strong>Pembayaran telah dikonfirmasi</strong>
                 <p>Terima kasih. Pembayaran pesanan ini sudah diterima SiTOKO.</p>
+              </div>
+            ) : payment?.status === 'paid' ? (
+              <div className="payment-proof-state success">
+                <CheckCircle2 size={25} />
+                <strong>DP telah dikonfirmasi</strong>
+                <p>Pelunasan dilakukan setelah seller menyelesaikan dan mengunggah hasil layanan.</p>
               </div>
             ) : pendingProof ? (
               <div className="payment-proof-state">

@@ -27,6 +27,7 @@ use App\Http\Controllers\Api\SellerDashboardController;
 use App\Http\Controllers\Api\SellerListingController;
 use App\Http\Controllers\Api\ShopController;
 use App\Http\Controllers\Api\ShopReviewController;
+use App\Http\Controllers\Api\ServiceOrderController;
 use App\Http\Controllers\Api\SuspensionAppealController;
 use Illuminate\Support\Facades\Route;
 
@@ -60,6 +61,9 @@ Route::middleware(['auth:sanctum', 'account.active'])->group(function () {
     Route::get('/payment/manual-transfer/instructions', [\App\Http\Controllers\Api\ManualTransferController::class, 'instructions']);
     Route::post('/orders/{orderId}/manual-transfer-proof', [\App\Http\Controllers\Api\ManualTransferController::class, 'uploadProof'])
         ->middleware('throttle:5,1');
+    Route::post('/service-orders/{serviceOrderId}/final-payment', [ServiceOrderController::class, 'createFinalPayment'])
+        ->middleware('throttle:5,1');
+    Route::get('/service-deliverables/{deliverableId}/download', [ServiceOrderController::class, 'downloadDeliverable']);
     Route::prefix('admin')->middleware('admin')->group(function () {
         Route::get('/insights', [AdminInsightController::class, 'index']);
         Route::get('/payouts', [AdminPayoutController::class, 'index']);
@@ -130,6 +134,8 @@ Route::middleware(['auth:sanctum', 'account.active'])->group(function () {
     Route::get('/seller/listings/categories', [SellerListingController::class, 'categories']);
     Route::get('/seller/listings', [SellerListingController::class, 'index']);
     Route::get('/seller/orders', [OrderController::class, 'sellerOrders']);
+    Route::post('/seller/service-orders/{serviceOrderId}/deliverables', [ServiceOrderController::class, 'uploadDeliverable'])
+        ->middleware('throttle:10,1');
     Route::middleware('seller.shop.active')->group(function () {
         Route::put('/seller/shop/details', [ShopController::class, 'updateDetails']);
         Route::put('/seller/shop/public-contact', [ShopController::class, 'updatePublicContact']);

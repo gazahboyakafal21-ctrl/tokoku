@@ -284,7 +284,7 @@ class SellerListingCategoryTest extends TestCase
                 'type' => 'service',
                 'price' => 100000,
                 'status' => 'draft',
-                'dp_percentage' => 20,
+                'dp_percentage' => 50,
                 'free_revision_limit' => 1,
             ])
             ->assertCreated()
@@ -296,6 +296,28 @@ class SellerListingCategoryTest extends TestCase
         $this->assertDatabaseHas('service_details', [
             'listing_id' => $response->json('listing.id'),
         ]);
+    }
+
+    public function test_service_listing_requires_dp_between_thirty_and_seventy_percent(): void
+    {
+        [$user] = $this->activeSeller();
+        $category = $this->category('service', 'education-service');
+
+        foreach ([29, 71] as $percentage) {
+            $this->actingAs($user, 'sanctum')
+                ->postJson('/api/seller/listings', [
+                    'title' => 'Layanan DP '.$percentage,
+                    'description' => 'Layanan untuk menguji batas DP.',
+                    'category_id' => $category->id,
+                    'type' => 'service',
+                    'price' => 100000,
+                    'dp_percentage' => $percentage,
+                ])
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors('dp_percentage');
+        }
+
+        $this->assertDatabaseCount('listings', 0);
     }
 
 }

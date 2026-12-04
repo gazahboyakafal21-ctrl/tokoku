@@ -229,6 +229,9 @@ export default function AdminPaymentSettingsPage() {
       <header className="payment-admin-top">
         <Link to="/"><ArrowLeft size={17} /> Kembali</Link>
         <strong><ShieldCheck size={20} /> SiTOKO - Serba Ada Admin</strong>
+        <Link className="payment-manual-admin-link" to="/admin/payments/manual">
+          <Clock size={16} /> Persetujuan Transfer
+        </Link>
       </header>
 
       <section className="payment-admin-content">

@@ -239,11 +239,11 @@ class MarketplaceFeatureTest extends TestCase
             'type' => 'service',
             'title' => 'Layanan checkout',
             'slug' => 'layanan-checkout',
-            'description' => 'Layanan dengan DP 25 persen.',
+            'description' => 'Layanan dengan DP 50 persen.',
             'price' => 200000,
             'status' => 'active',
         ]);
-        $service->serviceDetail()->create(['dp_percentage' => 25]);
+        $service->serviceDetail()->create(['dp_percentage' => 50]);
 
         $buyer = User::factory()->create(['role' => 'member', 'status' => 'active']);
         $address = $buyer->addresses()->create([
@@ -266,7 +266,7 @@ class MarketplaceFeatureTest extends TestCase
             ->postJson('/api/cart/items', ['listing_id' => $service->id])
             ->assertOk()
             ->assertJsonPath('items.1.listing.type', 'service')
-            ->assertJsonPath('items.1.listing.service_detail.dp_percentage', '25.00');
+            ->assertJsonPath('items.1.listing.service_detail.dp_percentage', '50.00');
 
         $shippingRateId = $this->shippingRateFor($shop);
         $checkout = $this->actingAs($buyer, 'sanctum')
@@ -278,10 +278,21 @@ class MarketplaceFeatureTest extends TestCase
             ->assertJsonPath('order.subtotal', '300000.00')
             ->assertJsonPath('order.service_fee_total', '5000.00')
             ->assertJsonPath('order.grand_total', '325000.00')
-            ->assertJsonPath('order.payments.0.amount', '175000.00');
+            ->assertJsonPath('order.payments.0.amount', '225000.00');
+
+        $this->assertDatabaseHas('service_orders', [
+            'order_item_id' => DB::table('order_items')
+                ->where('listing_id', $service->id)
+                ->value('id'),
+            'dp_percentage' => 50,
+            'dp_amount' => 100000,
+            'remaining_amount' => 100000,
+            'status' => 'awaiting_dp',
+        ]);
+        $this->assertDatabaseCount('service_milestones', 2);
 
         Http::assertSent(fn ($request) => $request->url() === 'https://app.sandbox.midtrans.com/snap/v1/transactions'
-            && $request['transaction_details']['gross_amount'] === 175000);
+            && $request['transaction_details']['gross_amount'] === 225000);
         $this->assertSame(0, $buyer->cart->items()->count());
     }
 

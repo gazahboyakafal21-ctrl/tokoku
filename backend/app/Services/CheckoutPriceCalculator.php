@@ -52,13 +52,11 @@ class CheckoutPriceCalculator
             if ($listing->type === 'service') {
                 $serviceSubtotal += $lineSubtotal;
 
-                $dpPercentage = (float) (
-                    $listing->serviceDetail?->dp_percentage ?? 100
-                );
+                $dpPercentage = (float) ($listing->serviceDetail?->dp_percentage ?? 0);
 
-                if ($dpPercentage < 0 || $dpPercentage > 100) {
+                if ($dpPercentage < 30 || $dpPercentage > 70) {
                     throw new InvalidArgumentException(
-                        'Persentase DP layanan tidak valid.'
+                        'Persentase DP layanan harus antara 30% dan 70%.'
                     );
                 }
 
