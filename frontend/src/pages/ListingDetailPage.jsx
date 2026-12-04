@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
   CreditCard,
+  CalendarDays,
   GraduationCap,
   MapPin,
   MessageCircle,
@@ -51,6 +52,11 @@ function ListingDetailPage() {
   const [reviewError, setReviewError] = useState('')
   const [submittingReview, setSubmittingReview] = useState(false)
   const [startingChat, setStartingChat] = useState(false)
+  const [propertySurveyState, setPropertySurveyState] = useState(null)
+  const [surveySchedule, setSurveySchedule] = useState('')
+  const [surveyNote, setSurveyNote] = useState('')
+  const [externalPaymentReference, setExternalPaymentReference] = useState('')
+  const [surveyAction, setSurveyAction] = useState('')
 
   const currentDetail = detailResponse?.slug === slug && detailResponse?.refreshKey === refreshKey
     ? detailResponse
@@ -66,6 +72,13 @@ function ListingDetailPage() {
     ? eligibilityResponse
     : null
   const eligibilityLoading = Boolean(isAuthenticated && shopId && !currentEligibility)
+  const isAssetListing = listing?.type === 'product' && listing.category?.slug === 'assets'
+  const listingPropertySurveys = propertySurveyState?.listingId === listing?.id
+    ? propertySurveyState.surveys || []
+    : []
+  const currentPropertySurvey = listingPropertySurveys.find(
+    (survey) => !['rejected', 'released', 'sold'].includes(survey.status)
+  ) || (listingPropertySurveys[0]?.status === 'sold' ? listingPropertySurveys[0] : null)
 
   useEffect(() => {
     let active = true
@@ -104,6 +117,31 @@ function ListingDetailPage() {
     }
   }, [isAuthenticated, shopId, eligibilityKey])
 
+  useEffect(() => {
+    if (!isAuthenticated || !listing?.id || !isAssetListing) return undefined
+
+    let active = true
+    api.get('/property-surveys/mine', { params: { listing_id: listing.id } })
+      .then(({ data }) => {
+        if (active) {
+          setPropertySurveyState({ listingId: listing.id, surveys: data.surveys || [], error: '' })
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          setPropertySurveyState({
+            listingId: listing.id,
+            surveys: [],
+            error: error.response?.data?.message || 'Status survey properti gagal dimuat.',
+          })
+        }
+      })
+
+    return () => {
+      active = false
+    }
+  }, [isAuthenticated, listing?.id, isAssetListing, refreshKey])
+
   const handleAddToCart = async () => {
     if (listing.variants?.length && !selectedVariant) {
       showToast('Pilih semua opsi varian yang tersedia terlebih dahulu.', 'info')
@@ -141,6 +179,73 @@ function ListingDetailPage() {
     }
 
     navigate(checkoutPath)
+  }
+
+  const createPropertySurvey = async (event) => {
+    event.preventDefault()
+    if (!isAuthenticated) {
+      navigate(`/auth?redirect=${encodeURIComponent(location.pathname)}`)
+      return
+    }
+    if (!surveySchedule) return
+
+    setSurveyAction('create')
+    try {
+      const { data } = await api.post('/property-surveys', {
+        listing_id: listing.id,
+        requested_at: new Date(surveySchedule).toISOString(),
+        buyer_note: surveyNote.trim() || null,
+      })
+      setPropertySurveyState({
+        listingId: listing.id,
+        surveys: [data.survey],
+        error: '',
+      })
+      setSurveySchedule('')
+      setSurveyNote('')
+      showToast(data.message || 'Permintaan survey berhasil dikirim.', 'success')
+    } catch (error) {
+      showToast(error.response?.data?.message || 'Permintaan survey gagal dikirim.', 'error')
+    } finally {
+      setSurveyAction('')
+    }
+  }
+
+  const confirmSurveySchedule = async () => {
+    setSurveyAction('confirm-schedule')
+    try {
+      const { data } = await api.post(`/property-surveys/${currentPropertySurvey.id}/confirm-schedule`)
+      setPropertySurveyState((current) => ({
+        ...current,
+        surveys: (current?.surveys || []).map((survey) => survey.id === data.survey.id ? data.survey : survey),
+      }))
+      showToast(data.message || 'Jadwal survey dikonfirmasi.', 'success')
+    } catch (error) {
+      showToast(error.response?.data?.message || 'Konfirmasi jadwal gagal.', 'error')
+    } finally {
+      setSurveyAction('')
+    }
+  }
+
+  const reportExternalPayment = async (event) => {
+    event.preventDefault()
+    setSurveyAction('report-payment')
+    try {
+      const { data } = await api.post(
+        `/property-surveys/${currentPropertySurvey.id}/report-external-payment`,
+        { payment_reference: externalPaymentReference.trim() },
+      )
+      setPropertySurveyState((current) => ({
+        ...current,
+        surveys: (current?.surveys || []).map((survey) => survey.id === data.survey.id ? data.survey : survey),
+      }))
+      setExternalPaymentReference('')
+      showToast(data.message || 'Laporan pembayaran dikirim ke seller.', 'success')
+    } catch (error) {
+      showToast(error.response?.data?.message || 'Laporan pembayaran gagal dikirim.', 'error')
+    } finally {
+      setSurveyAction('')
+    }
   }
 
   const handleChatWithSeller = async () => {
@@ -214,6 +319,11 @@ function ListingDetailPage() {
   const ItemIcon = listing?.type === 'service' ? GraduationCap : ShoppingBag
   const isLoading = !currentDetail
   const isError = currentDetail?.status === 'error'
+  const localDateTimeValue = (value) => {
+    if (!value) return ''
+    const date = new Date(value)
+    return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+  }
 
   return (
     <div className="app-shell">
@@ -359,13 +469,155 @@ function ListingDetailPage() {
                     >
                       <MessageCircle size={17} /> {startingChat ? 'Membuka chat...' : 'Chat dengan Penjual'}
                     </button>
-                    <button type="button" className="add-cart-button listing-detail-cart" onClick={handleAddToCart}>
-                      <ShoppingCart size={17} /> Tambah ke Keranjang
-                    </button>
-                    <button type="button" className="listing-buy-now-button" onClick={handleBuyNow}>
-                      <CreditCard size={17} /> Checkout
-                    </button>
+                    {!isAssetListing && (
+                      <>
+                        <button type="button" className="add-cart-button listing-detail-cart" onClick={handleAddToCart}>
+                          <ShoppingCart size={17} /> Tambah ke Keranjang
+                        </button>
+                        <button type="button" className="listing-buy-now-button" onClick={handleBuyNow}>
+                          <CreditCard size={17} /> Checkout
+                        </button>
+                      </>
+                    )}
                   </div>
+                  {isAssetListing && (
+                    <section className="property-survey-panel">
+                      <span className="section-kicker">TRANSAKSI PROPERTI</span>
+                      <h2>Mulai dengan survey atau booking fee</h2>
+                      <p>
+                        Ajukan survey gratis dengan jadwal pilihanmu. Setelah survey, seller akan
+                        mengatur booking fee; pembayarannya masuk ke SiTOKO dan tidak dapat dikembalikan.
+                      </p>
+                      {!isAuthenticated ? (
+                        <button
+                          type="button"
+                          className="listing-buy-now-button"
+                          onClick={() => navigate(`/auth?redirect=${encodeURIComponent(location.pathname)}`)}
+                        >
+                          Login untuk mengajukan survey
+                        </button>
+                      ) : propertySurveyState?.listingId !== listing.id ? (
+                        <p role="status">Memuat status survey...</p>
+                      ) : propertySurveyState.error ? (
+                        <p className="property-survey-error" role="alert">{propertySurveyState.error}</p>
+                      ) : currentPropertySurvey ? (
+                        <div className="property-survey-status">
+                          <strong>Status: {({
+                            requested: 'Menunggu konfirmasi jadwal seller',
+                            reschedule_proposed: 'Seller mengajukan jadwal baru',
+                            scheduled: 'Jadwal survey dikonfirmasi',
+                            survey_completed: 'Survey selesai',
+                            booking_payment_pending: 'Menunggu pembayaran booking fee',
+                            booked: 'Properti dibooking',
+                            final_payment_pending: 'Menunggu pembayaran sisa di SiTOKO',
+                            external_payment_reported: 'Menunggu konfirmasi pembayaran seller',
+                            rejected: 'Permintaan survey ditolak',
+                            released: 'Reservasi dilepas seller',
+                            sold: 'Properti terjual',
+                          })[currentPropertySurvey.status] || currentPropertySurvey.status}</strong>
+                          {(currentPropertySurvey.scheduled_at || currentPropertySurvey.proposed_at) && (
+                            <span>
+                              Jadwal: {new Date(currentPropertySurvey.scheduled_at || currentPropertySurvey.proposed_at)
+                                .toLocaleString('id-ID')}
+                            </span>
+                          )}
+                          {currentPropertySurvey.status === 'reschedule_proposed' && (
+                            <button
+                              type="button"
+                              onClick={confirmSurveySchedule}
+                              disabled={Boolean(surveyAction)}
+                            >
+                              <CalendarDays size={16} /> Konfirmasi jadwal baru
+                            </button>
+                          )}
+                          {currentPropertySurvey.status === 'survey_completed' && (
+                            <>
+                              <span>Booking fee: {formatPrice(currentPropertySurvey.booking_fee_amount)}</span>
+                              <button
+                                type="button"
+                                className="listing-buy-now-button"
+                                onClick={() => navigate(`/cart?buy=${encodeURIComponent(slug)}&checkout=property_booking_fee&survey=${currentPropertySurvey.id}`)}
+                              >
+                                <CreditCard size={17} /> Bayar booking fee
+                              </button>
+                            </>
+                          )}
+                          {currentPropertySurvey.status === 'booking_payment_pending'
+                            && currentPropertySurvey.booking_order?.id && (
+                              <Link to={`/payment/${currentPropertySurvey.booking_order.id}`} className="property-survey-link">
+                                Lanjutkan pembayaran booking fee
+                              </Link>
+                          )}
+                          {currentPropertySurvey.status === 'booked' && (
+                            <>
+                              <span>
+                                Reservasi berlangsung sampai seller melepasnya. Booking fee tidak refundable.
+                                Sisa harga: {formatPrice(Number(listing.price) - Number(currentPropertySurvey.booking_fee_amount))}.
+                              </span>
+                              <button
+                                type="button"
+                                className="listing-buy-now-button"
+                                onClick={() => navigate(`/cart?buy=${encodeURIComponent(slug)}&checkout=property_purchase&survey=${currentPropertySurvey.id}`)}
+                              >
+                                <CreditCard size={17} /> Bayar sisa melalui SiTOKO
+                              </button>
+                              <form className="property-external-payment-form" onSubmit={reportExternalPayment}>
+                                <label>
+                                  Referensi pembayaran ke seller
+                                  <input
+                                    value={externalPaymentReference}
+                                    onChange={(event) => setExternalPaymentReference(event.target.value)}
+                                    minLength={4}
+                                    maxLength={150}
+                                    required
+                                  />
+                                </label>
+                                <button type="submit" disabled={Boolean(surveyAction)}>
+                                  Laporkan pembayaran di luar SiTOKO
+                                </button>
+                              </form>
+                            </>
+                          )}
+                          {currentPropertySurvey.status === 'final_payment_pending'
+                            && currentPropertySurvey.final_order?.id && (
+                              <Link to={`/payment/${currentPropertySurvey.final_order.id}`} className="property-survey-link">
+                                Lanjutkan pembayaran sisa
+                              </Link>
+                          )}
+                          {currentPropertySurvey.status === 'external_payment_reported' && (
+                            <span>
+                              Referensi {currentPropertySurvey.external_payment_reference || '-'} · seller sedang memeriksa pembayaran.
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <form className="property-survey-request-form" onSubmit={createPropertySurvey}>
+                          <label>
+                            Waktu survey yang diajukan
+                            <input
+                              type="datetime-local"
+                              required
+                              min={localDateTimeValue(new Date())}
+                              value={surveySchedule}
+                              onChange={(event) => setSurveySchedule(event.target.value)}
+                            />
+                          </label>
+                          <label>
+                            Catatan untuk seller (opsional)
+                            <textarea
+                              rows={2}
+                              maxLength={1000}
+                              value={surveyNote}
+                              onChange={(event) => setSurveyNote(event.target.value)}
+                            />
+                          </label>
+                          <button type="submit" disabled={surveyAction === 'create'}>
+                            {surveyAction === 'create' ? 'Mengirim...' : 'Ajukan survey gratis'}
+                          </button>
+                        </form>
+                      )}
+                    </section>
+                  )}
                 </div>
               </section>
 

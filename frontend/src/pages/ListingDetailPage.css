@@ -33,6 +33,21 @@
 .listing-chat-button:disabled { cursor: wait; opacity: .7; }
 .listing-buy-now-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 0 18px; border: 0; border-radius: 10px; color: #fff; background: #f47b20; font-size: 13px; font-weight: 750; cursor: pointer; }
 .listing-buy-now-button:hover { background: #db6814; }
+.property-survey-panel { display: grid; gap: 12px; margin-top: 20px; padding: 18px; border: 1px solid #dfe9f8; border-radius: 14px; background: linear-gradient(145deg, #f8fbff, #f2f7ff); }
+.property-survey-panel .section-kicker { color: #3471df; font-size: 9px; font-weight: 800; letter-spacing: 1px; }
+.property-survey-panel h2 { margin: 0; color: #1d2b43; font-size: 17px; }
+.property-survey-panel > p { margin: 0; color: #68768e; font-size: 12px; line-height: 1.65; }
+.property-survey-request-form,.property-survey-status,.property-external-payment-form { display: grid; gap: 11px; }
+.property-survey-request-form label,.property-external-payment-form label { display: grid; gap: 6px; color: #43516a; font-size: 11px; font-weight: 700; }
+.property-survey-request-form input,.property-survey-request-form textarea,.property-external-payment-form input { width: 100%; box-sizing: border-box; padding: 10px 11px; border: 1px solid #dfe5ef; border-radius: 8px; color: #26344d; background: #fff; font: inherit; }
+.property-survey-request-form textarea { resize: vertical; }
+.property-survey-request-form button,.property-survey-status > button,.property-external-payment-form button { justify-self: start; min-height: 40px; padding: 0 14px; border: 1px solid #3157d5; border-radius: 9px; color: #fff; background: #3157d5; font-size: 12px; font-weight: 700; cursor: pointer; }
+.property-survey-request-form button:disabled,.property-survey-status button:disabled,.property-external-payment-form button:disabled { cursor: wait; opacity: .7; }
+.property-survey-status { padding: 13px; border: 1px solid #e3eaf5; border-radius: 10px; background: #fff; }
+.property-survey-status > strong { color: #293951; font-size: 12px; }
+.property-survey-status > span,.property-survey-link { color: #68768e; font-size: 11px; line-height: 1.6; }
+.property-survey-link { color: #2563eb; font-weight: 700; text-decoration: underline; }
+.property-survey-error { color: #b33b45 !important; }
 .shop-detail-panel,.shop-reviews-section { margin-top: 24px; padding: 25px; border: 1px solid #e8edf5; border-radius: 16px; background: #fff; }
 .shop-detail-heading { display: flex; align-items: center; gap: 12px; }
 .shop-detail-icon { width: 46px; height: 46px; display: grid; place-items: center; border-radius: 13px; color: #2563eb; background: #edf3ff; }

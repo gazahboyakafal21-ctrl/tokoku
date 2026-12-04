@@ -21,6 +21,7 @@ use App\Http\Controllers\Api\PasswordChangeController;
 use App\Http\Controllers\Api\PasswordRecoveryController;
 use App\Http\Controllers\Api\PhoneRecoveryController;
 use App\Http\Controllers\Api\ProfileController;
+use App\Http\Controllers\Api\PropertySurveyController;
 use App\Http\Controllers\Api\RegionController;
 use App\Http\Controllers\Api\RegistrationController;
 use App\Http\Controllers\Api\SellerDashboardController;
@@ -152,6 +153,13 @@ Route::middleware(['auth:sanctum', 'account.active'])->group(function () {
     Route::get('/seller/listings/categories', [SellerListingController::class, 'categories']);
     Route::get('/seller/listings', [SellerListingController::class, 'index']);
     Route::get('/seller/orders', [OrderController::class, 'sellerOrders']);
+    Route::get('/seller/property-surveys', [PropertySurveyController::class, 'indexForSeller']);
+    Route::put('/seller/property-surveys/{surveyId}', [PropertySurveyController::class, 'updateForSeller']);
+    Route::post('/seller/property-surveys/{surveyId}/confirm-external-payment', [PropertySurveyController::class, 'confirmExternalPayment']);
+    Route::get('/property-surveys/mine', [PropertySurveyController::class, 'mine']);
+    Route::post('/property-surveys', [PropertySurveyController::class, 'store']);
+    Route::post('/property-surveys/{surveyId}/confirm-schedule', [PropertySurveyController::class, 'confirmSchedule']);
+    Route::post('/property-surveys/{surveyId}/report-external-payment', [PropertySurveyController::class, 'reportExternalPayment']);
     Route::post('/seller/service-orders/{serviceOrderId}/deliverables', [ServiceOrderController::class, 'uploadDeliverable'])
         ->middleware('throttle:10,1');
     Route::middleware('seller.shop.active')->group(function () {

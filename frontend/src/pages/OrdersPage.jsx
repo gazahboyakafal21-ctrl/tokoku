@@ -303,10 +303,15 @@ export default function OrdersPage() {
                       <div>
                         <strong>Pesanan {order.order_number}</strong>
                         <span>{formatDate(order.created_at)}</span>
+                        {order.order_type === 'property_booking_fee' && <small>Booking fee properti · Tidak refundable</small>}
+                        {order.order_type === 'property_purchase' && <small>Pelunasan sisa harga properti</small>}
+                        {order.order_type === 'property_external_payment' && <small>Pembayaran di luar SiTOKO</small>}
                       </div>
                     </div>
                     <span className={`orders-status ${statusClassNames[order.displayStatus]}`}>
-                      {orderStatusLabels[order.displayStatus]}
+                      {order.order_type === 'property_external_payment' && order.status === 'pending'
+                        ? 'Menunggu konfirmasi seller'
+                        : orderStatusLabels[order.displayStatus]}
                     </span>
                   </header>
 
@@ -449,9 +454,13 @@ export default function OrdersPage() {
 
                   <footer className="order-card-footer">
                     <span>
-                      {order.payment_status === 'paid' ? 'Pembayaran berhasil' : 'Status pembayaran'}
+                      {order.order_type === 'property_external_payment'
+                        ? 'Pembayaran luar SiTOKO'
+                        : order.payment_status === 'paid' ? 'Pembayaran berhasil' : 'Status pembayaran'}
                       <small>
-                        {order.payment_status === 'paid'
+                        {order.order_type === 'property_external_payment' && order.status === 'pending'
+                          ? 'Menunggu seller memverifikasi pembayaran'
+                          : order.payment_status === 'paid'
                           ? 'Lunas'
                           : order.payment_status === 'partially_paid'
                             ? `Dibayar ${formatPrice(getPaidAmount(order))} · sisa ${formatPrice(getRemainingAmount(order))}`
@@ -468,7 +477,8 @@ export default function OrdersPage() {
                     </div>
                   </footer>
 
-                  {order.displayStatus === 'awaiting_payment' && (() => {
+                  {order.displayStatus === 'awaiting_payment'
+                    && order.order_type !== 'property_external_payment' && (() => {
                     const { canCancel, expired } = getPaymentActions(order)
 
                     if (order.payment_status !== 'pending' || order.status !== 'pending') {

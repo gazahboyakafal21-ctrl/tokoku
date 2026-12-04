@@ -12,6 +12,7 @@ use App\Models\PaymentGatewayConfig;
 use App\Models\PaymentWebhookEvent;
 use App\Models\PlatformCommission;
 use App\Models\PlatformSetting;
+use App\Models\PropertySurveyRequest;
 use App\Models\Refund;
 use App\Models\SellerOrder;
 use App\Models\SellerOrderStatusHistory;
@@ -86,7 +87,7 @@ class OrderController extends Controller
         CheckoutVoucherResolver $voucherResolver
     ): JsonResponse {
         $validated = $request->validate([
-            'address_id' => ['required', 'integer'],
+            'address_id' => ['nullable', 'required_unless:checkout_type,property_booking_fee,property_purchase', 'integer'],
             'listing_id' => ['nullable', 'integer'],
             'variant_id' => ['nullable', 'integer', 'exists:listing_variants,id'],
             'quantity' => ['required_with:listing_id', 'integer', 'min:1', 'max:100'],
@@ -95,7 +96,16 @@ class OrderController extends Controller
             'shipping_rate_ids' => ['sometimes', 'array'],
             'shipping_rate_ids.*' => ['required', 'integer', 'min:1'],
             'voucher_claim_id' => ['nullable', 'integer', 'min:1'],
+            'checkout_type' => ['nullable', 'in:property_booking_fee,property_purchase'],
+            'property_survey_request_id' => ['required_with:checkout_type', 'nullable', 'integer', 'exists:property_survey_requests,id'],
         ]);
+        $checkoutType = $validated['checkout_type'] ?? null;
+        $propertySurveyId = $validated['property_survey_request_id'] ?? null;
+        if ($checkoutType !== null && ! empty($validated['voucher_claim_id'])) {
+            throw ValidationException::withMessages([
+                'voucher_claim_id' => ['Voucher ongkir tidak berlaku untuk transaksi properti.'],
+            ]);
+        }
 
         $midtransGateway = PaymentGatewayConfig::query()
             ->where('provider', 'midtrans')
@@ -120,8 +130,10 @@ class OrderController extends Controller
             ], 409);
         }
 
-        $address = $request->user()->addresses()->find($validated['address_id']);
-        if (! $address) {
+        $address = isset($validated['address_id'])
+            ? $request->user()->addresses()->find($validated['address_id'])
+            : null;
+        if (isset($validated['address_id']) && ! $address) {
             throw ValidationException::withMessages([
                 'address_id' => ['Alamat pengiriman tidak ditemukan.'],
             ]);
@@ -144,6 +156,11 @@ class OrderController extends Controller
             if ((int) $listing->shop->user_id === (int) $request->user()->id) {
                 throw ValidationException::withMessages([
                     'listing_id' => ['Kamu tidak dapat checkout listing dari tokomu sendiri.'],
+                ]);
+            }
+            if ($listing->category?->slug === 'assets' && $checkoutType === null) {
+                throw ValidationException::withMessages([
+                    'checkout_type' => ['Listing properti harus melalui proses survey dan booking fee.'],
                 ]);
             }
 
@@ -210,6 +227,73 @@ class OrderController extends Controller
             $cartItemIds = $items->pluck('id');
         }
 
+        if ($checkoutType === null && $items->contains(
+            fn ($item) => $item->listing?->category?->slug === 'assets'
+        )) {
+            throw ValidationException::withMessages([
+                'cart' => ['Listing properti harus melalui proses survey dan booking fee.'],
+            ]);
+        }
+
+        if ($checkoutType !== null) {
+            if (! $directListingId || ! $propertySurveyId || $items->count() !== 1) {
+                throw ValidationException::withMessages([
+                    'checkout_type' => ['Booking properti harus menggunakan checkout langsung dari listing.'],
+                ]);
+            }
+
+            $propertySurvey = PropertySurveyRequest::query()
+                ->whereKey($propertySurveyId)
+                ->where('buyer_user_id', $request->user()->id)
+                ->where('listing_id', $directListingId)
+                ->with('bookingOrder')
+                ->first();
+
+            if (
+                ! $propertySurvey
+                || $items->first()->listing->category?->slug !== 'assets'
+                || $items->first()->listing->type !== 'product'
+                || (int) $items->first()->quantity !== 1
+            ) {
+                throw ValidationException::withMessages([
+                    'property_survey_request_id' => ['Survey tidak sesuai dengan listing properti ini.'],
+                ]);
+            }
+
+            if ($checkoutType === 'property_booking_fee') {
+                abort_unless(
+                    $propertySurvey->status === 'survey_completed'
+                        && $propertySurvey->booking_order_id === null
+                        && (float) $propertySurvey->booking_fee_amount > 0
+                        && (float) $propertySurvey->booking_fee_amount < (float) $items->first()->listing->price,
+                    409,
+                    'Seller belum menetapkan booking fee setelah survey.'
+                );
+                $items->first()->listing->setAttribute('price', $propertySurvey->booking_fee_amount);
+            } else {
+                abort_unless(
+                    $propertySurvey->status === 'booked'
+                        && $propertySurvey->bookingOrder?->payment_status === 'paid'
+                        && $propertySurvey->final_order_id === null,
+                    409,
+                    'Booking fee harus dibayar dan reservasi masih aktif sebelum melanjutkan pembelian.'
+                );
+                $remaining = (int) round(
+                    (float) $items->first()->listing->price - (float) $propertySurvey->booking_fee_amount,
+                    0,
+                    PHP_ROUND_HALF_UP
+                );
+                abort_if($remaining < 1, 422, 'Tidak ada sisa harga yang perlu dibayar seller.');
+                $items->first()->listing->setAttribute('price', $remaining);
+            }
+        } elseif ($items->contains(
+            fn ($item) => $item->listing->category?->slug === 'assets'
+        )) {
+            throw ValidationException::withMessages([
+                'checkout_type' => ['Listing rumah atau tanah harus melalui proses survey dan booking fee.'],
+            ]);
+        }
+
         foreach ($items as $item) {
             if ($item->listing->type === 'service' && (int) $item->quantity !== 1) {
                 throw ValidationException::withMessages([
@@ -265,10 +349,10 @@ class OrderController extends Controller
             }
         }
 
-        if ($paymentMethod === 'cod' && $items->contains(
+        if ($paymentMethod === 'cod' && ($checkoutType === 'property_booking_fee' || $items->contains(
             fn ($item) => $item->listing->type !== 'product'
                 || $item->listing->category?->slug === 'assets'
-        )) {
+        ))) {
             throw ValidationException::withMessages([
                 'payment_method' => ['COD hanya tersedia untuk pesanan barang fisik.'],
             ]);
@@ -316,8 +400,70 @@ class OrderController extends Controller
             $paymentMethod,
             $priceCalculator,
             $shippingResolver,
-            $voucherResolver
+            $voucherResolver,
+            $checkoutType,
+            $propertySurveyId
         ) {
+            if ($checkoutType !== null) {
+                $survey = PropertySurveyRequest::query()
+                    ->whereKey($propertySurveyId)
+                    ->where('buyer_user_id', $request->user()->id)
+                    ->where('listing_id', $items->first()->listing_id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+                $listing = Listing::query()
+                    ->with(['shop', 'category', 'productDetail', 'variants'])
+                    ->lockForUpdate()
+                    ->findOrFail($items->first()->listing_id);
+
+                abort_unless(
+                    $listing->type === 'product'
+                        && $listing->category?->slug === 'assets'
+                        && $listing->status === 'active',
+                    409,
+                    'Listing properti tidak lagi tersedia.'
+                );
+                abort_if(
+                    PropertySurveyRequest::query()
+                        ->where('listing_id', $listing->id)
+                        ->whereIn('status', ['booking_payment_pending', 'booked', 'final_payment_pending', 'external_payment_reported'])
+                        ->where('id', '!=', $survey->id)
+                        ->exists(),
+                    409,
+                    'Listing ini sedang dibooking pembeli lain.'
+                );
+
+                if ($checkoutType === 'property_booking_fee') {
+                    abort_unless(
+                        $survey->status === 'survey_completed'
+                            && $survey->booking_order_id === null
+                            && (float) $survey->booking_fee_amount > 0
+                            && (float) $survey->booking_fee_amount < (float) $listing->price,
+                        409,
+                        'Seller belum menetapkan booking fee setelah survey.'
+                    );
+                    $listing->setAttribute('price', $survey->booking_fee_amount);
+                } else {
+                    $bookingOrder = $survey->bookingOrder()->lockForUpdate()->first();
+                    abort_unless(
+                        $survey->status === 'booked'
+                            && $bookingOrder?->payment_status === 'paid'
+                            && $survey->final_order_id === null,
+                        409,
+                        'Booking fee harus dibayar dan reservasi masih aktif sebelum melanjutkan pembelian.'
+                    );
+                    $remaining = (int) round(
+                        (float) $listing->price - (float) $survey->booking_fee_amount,
+                        0,
+                        PHP_ROUND_HALF_UP
+                    );
+                    abort_if($remaining < 1, 422, 'Tidak ada sisa harga yang perlu dibayar seller.');
+                    $listing->setAttribute('price', $remaining);
+                }
+
+                $items->first()->setRelation('listing', $listing);
+            }
+
             $shops = Shop::query()
                 ->whereIn('id', $items->pluck('listing.shop_id')->unique())
                 ->orderBy('id')
@@ -357,12 +503,14 @@ class OrderController extends Controller
                 }
             }
 
-            $shippingBreakdown = $shippingResolver->resolve(
-                $items,
-                $address,
-                $validated['shipping_rate_ids'] ?? [],
-                $shops
-            );
+            $shippingBreakdown = $checkoutType !== null
+                ? ['shipping_total' => 0, 'by_shop' => []]
+                : $shippingResolver->resolve(
+                    $items,
+                    $address,
+                    $validated['shipping_rate_ids'] ?? [],
+                    $shops
+                );
 
             $voucherReservation = null;
 
@@ -382,6 +530,14 @@ class OrderController extends Controller
                 0,
                 $discountTotal
             );
+            if ($checkoutType === 'property_booking_fee') {
+                $priceBreakdown['service_fee_rate'] = 0;
+                $priceBreakdown['service_fee_total'] = 0;
+                $priceBreakdown['grand_total'] = $priceBreakdown['subtotal']
+                    + $priceBreakdown['shipping_total']
+                    - $discountTotal;
+                $priceBreakdown['payment_amount'] = $priceBreakdown['grand_total'];
+            }
 
             $paymentAmount = (int) $priceBreakdown['payment_amount'];
 
@@ -395,17 +551,17 @@ class OrderController extends Controller
 
             $order = $request->user()->orders()->create([
                 'order_number' => $orderNumber,
-                'shipping_address_id' => $address->id,
-                'recipient_name' => $address->recipient_name,
-                'recipient_phone' => $address->phone,
-                'shipping_address' => collect([
+                'shipping_address_id' => $address?->id,
+                'recipient_name' => $address?->recipient_name,
+                'recipient_phone' => $address?->phone,
+                'shipping_address' => $address ? collect([
                     $address->address_line,
                     $address->subdistrict,
                     $address->district,
                     $address->city,
                     $address->province,
                     $address->postal_code,
-                ])->filter()->implode(', '),
+                ])->filter()->implode(', ') : null,
                 'subtotal' => $priceBreakdown['subtotal'],
                 'shipping_total' => $priceBreakdown['shipping_total'],
                 'discount_total' => $priceBreakdown['discount_total'],
@@ -419,6 +575,8 @@ class OrderController extends Controller
                 'payment_status' => 'pending',
                 'status' => 'pending',
                 'notes' => $validated['notes'] ?? null,
+                'order_type' => $checkoutType ?? 'standard',
+                'property_survey_request_id' => $checkoutType !== null ? $propertySurveyId : null,
             ]);
 
             if ($voucherReservation !== null) {
@@ -515,7 +673,7 @@ class OrderController extends Controller
                         ]);
                     }
 
-                    if ($item->listing->type === 'product') {
+                    if ($item->listing->type === 'product' && $checkoutType !== 'property_booking_fee') {
                         if ($item->variant) {
                             $item->variant->decrement('stock', $item->quantity);
                         }
@@ -530,6 +688,18 @@ class OrderController extends Controller
                     'commission_amount' => 0,
                     'status' => 'pending',
                     'calculated_at' => now(),
+                ]);
+            }
+
+            if ($checkoutType === 'property_booking_fee') {
+                $survey->update([
+                    'status' => 'booking_payment_pending',
+                    'booking_order_id' => $order->id,
+                ]);
+            } elseif ($checkoutType === 'property_purchase') {
+                $survey->update([
+                    'status' => 'final_payment_pending',
+                    'final_order_id' => $order->id,
                 ]);
             }
 
@@ -810,20 +980,40 @@ class OrderController extends Controller
 
         $order->load('sellerOrders.items.listing.productDetail');
         foreach ($order->sellerOrders as $sellerOrder) {
-            foreach ($sellerOrder->items as $item) {
-                if ($item->listing?->type === 'product' && $item->listing->productDetail) {
-                    $variantId = $item->attributes['variant_id'] ?? null;
-                    if ($variantId) {
-                        $variant = ListingVariant::query()
-                            ->where('listing_id', $item->listing_id)
-                            ->lockForUpdate()
-                            ->find($variantId);
-                        $variant?->increment('stock', $item->quantity);
+            if ($order->order_type !== 'property_booking_fee') {
+                foreach ($sellerOrder->items as $item) {
+                    if ($item->listing?->type === 'product' && $item->listing->productDetail) {
+                        $variantId = $item->attributes['variant_id'] ?? null;
+                        if ($variantId) {
+                            $variant = ListingVariant::query()
+                                ->where('listing_id', $item->listing_id)
+                                ->lockForUpdate()
+                                ->find($variantId);
+                            $variant?->increment('stock', $item->quantity);
+                        }
+                        $item->listing->productDetail()->increment('stock', $item->quantity);
                     }
-                    $item->listing->productDetail()->increment('stock', $item->quantity);
                 }
             }
             $sellerOrder->update(['status' => 'cancelled']);
+        }
+
+        if ($order->order_type === 'property_booking_fee') {
+            PropertySurveyRequest::query()
+                ->whereKey($order->property_survey_request_id)
+                ->where('status', 'booking_payment_pending')
+                ->update([
+                    'status' => 'survey_completed',
+                    'booking_order_id' => null,
+                ]);
+        } elseif ($order->order_type === 'property_purchase') {
+            PropertySurveyRequest::query()
+                ->whereKey($order->property_survey_request_id)
+                ->where('status', 'final_payment_pending')
+                ->update([
+                    'status' => 'booked',
+                    'final_order_id' => null,
+                ]);
         }
 
         $order->payments()->update(['status' => 'failed']);
@@ -978,6 +1168,10 @@ class OrderController extends Controller
         $orders = SellerOrder::query()
             ->where('shop_id', $shop->id)
             ->whereNull('seller_hidden_at')
+            ->whereHas('order', fn ($query) => $query->whereNotIn('order_type', [
+                'property_booking_fee',
+                'property_external_payment',
+            ]))
             ->with([
                 'order.user:id,name,email',
                 'order.payments:id,order_id,provider,status',
@@ -1061,6 +1255,7 @@ class OrderController extends Controller
 
             $hasServiceItems = $sellerOrder->items()->where('listing_type', 'service')->exists();
             $hasProductItems = $sellerOrder->items()->where('listing_type', 'product')->exists();
+            $isPropertyPurchase = $sellerOrder->order?->order_type === 'property_purchase';
             if ($hasServiceItems && ! $hasProductItems && $validated['status'] === 'shipped') {
                 abort(422, 'Pesanan layanan diselesaikan dengan mengunggah file hasil, bukan mengirim barang.');
             }
@@ -1073,6 +1268,7 @@ class OrderController extends Controller
                 $hasProductItems
                 && $validated['status'] === 'completed'
                 && $sellerOrder->status !== 'shipped'
+                && ! $isPropertyPurchase
             ) {
                 abort(422, 'Pesanan barang hanya dapat diselesaikan setelah nomor resi disimpan dan barang dikirim.');
             }
@@ -1135,6 +1331,15 @@ class OrderController extends Controller
                     }
                 } else {
                     $wallets->creditCompletedOrder($sellerOrder);
+                }
+
+                if ($isPropertyPurchase) {
+                    PropertySurveyRequest::query()
+                        ->whereKey($sellerOrder->order?->property_survey_request_id)
+                        ->update([
+                            'status' => 'sold',
+                            'sold_at' => now(),
+                        ]);
                 }
             }
 

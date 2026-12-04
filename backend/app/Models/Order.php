@@ -28,6 +28,8 @@ class Order extends Model
         'payment_status',
         'status',
         'notes',
+        'order_type',
+        'property_survey_request_id',
     ];
 
     protected function casts(): array
@@ -73,5 +75,10 @@ class Order extends Model
     public function refunds(): HasMany
     {
         return $this->hasMany(Refund::class);
+    }
+
+    public function propertySurveyRequest(): BelongsTo
+    {
+        return $this->belongsTo(PropertySurveyRequest::class);
     }
 }

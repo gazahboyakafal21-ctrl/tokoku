@@ -23,6 +23,127 @@
   color: #b33b45;
 }
 
+.seller-property-surveys {
+  margin-top: 24px;
+  padding: 18px;
+  border: 1px solid #e5eaf2;
+  border-radius: 13px;
+  background: #fff;
+}
+
+.seller-property-surveys-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.seller-property-surveys-heading > div {
+  display: grid;
+  gap: 4px;
+}
+
+.seller-property-surveys-heading span {
+  color: #3471df;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 1px;
+}
+
+.seller-property-surveys-heading h3 {
+  margin: 0;
+  color: #26344d;
+  font-size: 16px;
+}
+
+.seller-property-surveys-heading button,
+.seller-property-survey-actions button {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 11px;
+  border: 1px solid #dfe4ed;
+  border-radius: 8px;
+  color: #4c5870;
+  background: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.seller-property-surveys-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.seller-property-survey-card {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid #e8edf5;
+  border-radius: 11px;
+  background: #fbfcfe;
+}
+
+.seller-property-survey-details,
+.seller-property-survey-actions {
+  display: grid;
+  align-content: start;
+  gap: 7px;
+}
+
+.seller-property-survey-details strong {
+  color: #26344d;
+  font-size: 13px;
+}
+
+.seller-property-survey-details span,
+.seller-property-survey-details small,
+.seller-property-survey-details p,
+.seller-property-survey-actions small {
+  margin: 0;
+  color: #657086;
+  font-size: 11px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.seller-property-survey-actions label {
+  display: grid;
+  gap: 5px;
+  color: #44516a;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.seller-property-survey-actions input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 9px;
+  border: 1px solid #dfe4ed;
+  border-radius: 7px;
+  background: #fff;
+  color: #26344d;
+  font: inherit;
+}
+
+.seller-property-survey-actions button.danger {
+  border-color: #f0d2d4;
+  color: #ad3b46;
+}
+
+.seller-property-survey-actions button:disabled,
+.seller-property-surveys-heading button:disabled {
+  cursor: wait;
+  opacity: .65;
+}
+
 .seller-inventory {
   margin-top: 26px;
 }
@@ -628,6 +749,10 @@
   }
 
   .seller-orders-list {
+    grid-template-columns: 1fr;
+  }
+
+  .seller-property-surveys-list {
     grid-template-columns: 1fr;
   }
 

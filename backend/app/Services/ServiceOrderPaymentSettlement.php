@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Order;
 use App\Models\Payment;
+use App\Models\PropertySurveyRequest;
 use App\Models\ServiceMilestone;
 use App\Models\ServiceOrder;
 use App\Models\ServiceOrderStatusHistory;
@@ -13,6 +14,38 @@ class ServiceOrderPaymentSettlement
     public function settle(Payment $payment): Order
     {
         $order = Order::query()->lockForUpdate()->findOrFail($payment->order_id);
+
+        if ($order->order_type === 'property_booking_fee') {
+            $survey = PropertySurveyRequest::query()
+                ->whereKey($order->property_survey_request_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+            abort_unless(
+                $survey->status === 'booking_payment_pending'
+                    && (int) $survey->booking_order_id === (int) $order->id,
+                409,
+                'Status booking fee properti sudah berubah.'
+            );
+
+            $sellerOrder = $order->sellerOrders()->lockForUpdate()->firstOrFail();
+            $oldStatus = $sellerOrder->status;
+            $sellerOrder->update(['status' => 'booking_fee_paid']);
+            if ($oldStatus !== 'booking_fee_paid') {
+                $sellerOrder->statusHistories()->create([
+                    'old_status' => $oldStatus,
+                    'new_status' => 'booking_fee_paid',
+                    'note' => 'Booking fee properti diterima platform dan tidak dapat dikembalikan.',
+                ]);
+            }
+
+            $survey->update(['status' => 'booked']);
+            $order->update([
+                'payment_status' => 'paid',
+                'status' => 'processing',
+            ]);
+
+            return $order;
+        }
 
         if ($payment->service_milestone_id) {
             $milestone = ServiceMilestone::query()

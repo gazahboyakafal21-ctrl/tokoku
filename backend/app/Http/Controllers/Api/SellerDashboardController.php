@@ -42,11 +42,13 @@ class SellerDashboardController extends Controller
         $paidOrders = SellerOrder::query()
             ->where('shop_id', $shop->id)
             ->where('status', '!=', 'cancelled')
+            ->whereHas('order', fn ($query) => $query->whereNotIn('order_type', ['property_booking_fee']))
             ->whereHas('order', fn ($query) => $query->where('payment_status', 'paid'));
 
         $eligibleSellerOrders = fn ($query) => $query
             ->where('shop_id', $shop->id)
             ->where('status', '!=', 'cancelled')
+            ->whereHas('order', fn ($order) => $order->whereNotIn('order_type', ['property_booking_fee']))
             ->whereHas('order', fn ($order) => $order->where('payment_status', 'paid'));
 
         $itemsSold = OrderItem::query()

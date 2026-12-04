@@ -44,7 +44,11 @@ export default function SellerInventoryPanel({ shop }) {
   const [categories, setCategories] = useState([])
   const [listings, setListings] = useState([])
   const [orders, setOrders] = useState([])
+  const [propertySurveys, setPropertySurveys] = useState([])
   const [shipmentDrafts, setShipmentDrafts] = useState({})
+  const [propertyScheduleDrafts, setPropertyScheduleDrafts] = useState({})
+  const [propertyFeeDrafts, setPropertyFeeDrafts] = useState({})
+  const [updatingPropertySurveyId, setUpdatingPropertySurveyId] = useState(null)
   const [printingOrderId, setPrintingOrderId] = useState(null)
   const [deletingOrderId, setDeletingOrderId] = useState(null)
   const [serviceDpValues, setServiceDpValues] = useState({})
@@ -91,14 +95,16 @@ export default function SellerInventoryPanel({ shop }) {
     setLoading(true)
     setError('')
     try {
-      const [categoryResponse, listingResponse, orderResponse] = await Promise.all([
+      const [categoryResponse, listingResponse, orderResponse, surveyResponse] = await Promise.all([
         api.get('/seller/listings/categories'),
         api.get('/seller/listings'),
         api.get('/seller/orders'),
+        api.get('/seller/property-surveys'),
       ])
       setCategories(categoryResponse.data.categories || [])
       setListings(listingResponse.data.data || [])
       setOrders(orderResponse.data.data || [])
+      setPropertySurveys(surveyResponse.data.data || [])
     } catch (err) {
       setError(err.response?.data?.message || 'Gagal memuat data penjual.')
     } finally {
@@ -113,10 +119,12 @@ export default function SellerInventoryPanel({ shop }) {
       api.get('/seller/listings/categories'),
       api.get('/seller/listings'),
       api.get('/seller/orders'),
-    ]).then(([categoryResponse, listingResponse, orderResponse]) => {
+      api.get('/seller/property-surveys'),
+    ]).then(([categoryResponse, listingResponse, orderResponse, surveyResponse]) => {
       setCategories(categoryResponse.data.categories || [])
       setListings(listingResponse.data.data || [])
       setOrders(orderResponse.data.data || [])
+      setPropertySurveys(surveyResponse.data.data || [])
       setLoading(false)
     }).catch((err) => {
       setError(err.response?.data?.message || 'Gagal memuat data penjual.')
@@ -394,6 +402,61 @@ export default function SellerInventoryPanel({ shop }) {
       await loadData()
     } catch (err) {
       setError(err.response?.data?.message || 'Status pesanan gagal diperbarui.')
+    }
+  }
+
+  const toDateTimeLocal = (value) => {
+    if (!value) return ''
+    const date = new Date(value)
+    return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+  }
+
+  const updatePropertySurvey = async (survey, action) => {
+    setError('')
+    setNotice('')
+    const payload = { action }
+    if (action === 'propose_schedule') {
+      const proposedAt = propertyScheduleDrafts[survey.id] || toDateTimeLocal(survey.requested_at)
+      if (!proposedAt) {
+        setError('Pilih jadwal alternatif terlebih dahulu.')
+        return
+      }
+      payload.proposed_at = new Date(proposedAt).toISOString()
+    }
+    if (action === 'complete_survey') {
+      const fee = propertyFeeDrafts[survey.id]
+      if (!fee || Number(fee) < 1) {
+        setError('Masukkan booking fee yang valid.')
+        return
+      }
+      payload.booking_fee_amount = Number(fee)
+    }
+
+    setUpdatingPropertySurveyId(survey.id)
+    try {
+      const { data } = await api.put(`/seller/property-surveys/${survey.id}`, payload)
+      setNotice(data.message || 'Status survey properti berhasil diperbarui.')
+      await loadData()
+    } catch (err) {
+      const validationMessage = Object.values(err.response?.data?.errors || {}).flat()[0]
+      setError(validationMessage || err.response?.data?.message || 'Status survey properti gagal diperbarui.')
+    } finally {
+      setUpdatingPropertySurveyId(null)
+    }
+  }
+
+  const confirmExternalPropertyPayment = async (survey) => {
+    setError('')
+    setNotice('')
+    setUpdatingPropertySurveyId(survey.id)
+    try {
+      const { data } = await api.post(`/seller/property-surveys/${survey.id}/confirm-external-payment`)
+      setNotice(data.message || 'Pembayaran luar SiTOKO berhasil dikonfirmasi.')
+      await loadData()
+    } catch (err) {
+      setError(err.response?.data?.message || 'Konfirmasi pembayaran luar SiTOKO gagal.')
+    } finally {
+      setUpdatingPropertySurveyId(null)
     }
   }
 
@@ -1059,13 +1122,25 @@ export default function SellerInventoryPanel({ shop }) {
                 <button type="button" onClick={() => printReceipt(order)}>
                   <Printer size={14} /> Cetak struk
                 </button>
-                {order.status === 'pending' && (
+                {order.status === 'pending' && order.order?.order_type === 'property_purchase'
+                  && order.order?.payment_status === 'paid' && (
+                    <button type="button" onClick={() => updateOrderStatus(order, 'completed')}>
+                      Konfirmasi penjualan selesai
+                    </button>
+                )}
+                {order.status === 'processing' && order.order?.order_type === 'property_purchase' && (
+                  <button type="button" onClick={() => updateOrderStatus(order, 'completed')}>
+                    Konfirmasi penjualan selesai
+                  </button>
+                )}
+                {order.status === 'pending' && order.order?.order_type !== 'property_purchase' && (
                   ['paid', 'partially_paid'].includes(order.order?.payment_status)
                   || order.order?.payments?.some((payment) => payment.provider === 'cod')
                 ) && (
                   <button type="button" onClick={() => updateOrderStatus(order, 'processing')}>Proses pesanan</button>
                 )}
                 {order.status === 'pending'
+                  && order.order?.order_type !== 'property_purchase'
                   && !['paid', 'partially_paid'].includes(order.order?.payment_status)
                   && !order.order?.payments?.some((payment) => payment.provider === 'cod') && (
                     <small>Menunggu pembayaran customer sebelum pesanan dapat diproses.</small>
@@ -1087,6 +1162,9 @@ export default function SellerInventoryPanel({ shop }) {
                 )}
               </div>
               {order.status === 'processing' && (
+                order.order?.order_type === 'property_purchase'
+                  ? <small>Transaksi properti menunggu konfirmasi penyelesaian oleh seller.</small>
+                  :
                 order.items?.some((item) => item.listing_type === 'product')
                   ? (
                     <form
@@ -1149,6 +1227,159 @@ export default function SellerInventoryPanel({ shop }) {
               </div>
             </article>
             ))}
+          </div>
+        )}
+      </section>
+
+      <section className="seller-property-surveys">
+        <div className="seller-property-surveys-heading">
+          <div>
+            <span>RUMAH &amp; TANAH</span>
+            <h3>Survey dan booking fee</h3>
+          </div>
+          <button type="button" onClick={loadData} disabled={loading}>
+            <RefreshCw size={14} /> Perbarui
+          </button>
+        </div>
+        {propertySurveys.length === 0 ? (
+          <p>Belum ada permintaan survey properti.</p>
+        ) : (
+          <div className="seller-property-surveys-list">
+            {propertySurveys.map((survey) => {
+              const isUpdating = updatingPropertySurveyId === survey.id
+              return (
+                <article className="seller-property-survey-card" key={survey.id}>
+                  <div className="seller-property-survey-details">
+                    <strong>{survey.listing?.title || 'Listing properti'}</strong>
+                    <span>Pembeli: {survey.buyer?.name || 'Pembeli'}</span>
+                    <small>Status: {({
+                      requested: 'Menunggu jadwal seller',
+                      reschedule_proposed: 'Menunggu konfirmasi jadwal pembeli',
+                      scheduled: 'Jadwal dikonfirmasi',
+                      survey_completed: 'Survey selesai',
+                      booking_payment_pending: 'Menunggu booking fee',
+                      booked: 'Properti dibooking',
+                      final_payment_pending: 'Menunggu pelunasan SiTOKO',
+                      external_payment_reported: 'Menunggu konfirmasi pembayaran luar',
+                      rejected: 'Ditolak',
+                      released: 'Reservasi dilepas',
+                      sold: 'Terjual',
+                    })[survey.status] || survey.status}</small>
+                    {(survey.scheduled_at || survey.proposed_at || survey.requested_at) && (
+                      <small>
+                        Jadwal: {new Date(
+                          survey.scheduled_at || survey.proposed_at || survey.requested_at,
+                        ).toLocaleString('id-ID')}
+                      </small>
+                    )}
+                    {survey.buyer_note && <p>Catatan pembeli: {survey.buyer_note}</p>}
+                    {survey.seller_note && <p>Catatan seller: {survey.seller_note}</p>}
+                    {Number(survey.booking_fee_amount) > 0 && (
+                      <small>Booking fee: Rp{Number(survey.booking_fee_amount).toLocaleString('id-ID')}</small>
+                    )}
+                    {survey.status === 'booked' && (
+                      <small>
+                        Booking fee sudah diterima SiTOKO dan tidak refundable. Reservasi tetap aktif sampai dilepas seller.
+                      </small>
+                    )}
+                    {survey.status === 'external_payment_reported' && (
+                      <small>Referensi pembayaran pembeli: {survey.external_payment_reference || '-'}</small>
+                    )}
+                  </div>
+
+                  {survey.status === 'requested' && (
+                    <div className="seller-property-survey-actions">
+                      <button
+                        type="button"
+                        onClick={() => updatePropertySurvey(survey, 'confirm_schedule')}
+                        disabled={isUpdating}
+                      >
+                        Konfirmasi jadwal
+                      </button>
+                      <label>
+                        Jadwal alternatif
+                        <input
+                          type="datetime-local"
+                          min={toDateTimeLocal(new Date())}
+                          value={propertyScheduleDrafts[survey.id] ?? toDateTimeLocal(survey.requested_at)}
+                          onChange={(event) => setPropertyScheduleDrafts((current) => ({
+                            ...current,
+                            [survey.id]: event.target.value,
+                          }))}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => updatePropertySurvey(survey, 'propose_schedule')}
+                        disabled={isUpdating}
+                      >
+                        Ajukan jadwal alternatif
+                      </button>
+                      <button
+                        type="button"
+                        className="danger"
+                        onClick={() => updatePropertySurvey(survey, 'reject')}
+                        disabled={isUpdating}
+                      >
+                        Tolak permintaan
+                      </button>
+                    </div>
+                  )}
+
+                  {survey.status === 'scheduled' && (
+                    <div className="seller-property-survey-actions">
+                      <label>
+                        Booking fee setelah survey (Rp)
+                        <input
+                          type="number"
+                          min="1"
+                          max={Math.max(1, Number(survey.listing?.price || 1) - 1)}
+                          step="1"
+                          value={propertyFeeDrafts[survey.id] || ''}
+                          onChange={(event) => setPropertyFeeDrafts((current) => ({
+                            ...current,
+                            [survey.id]: event.target.value,
+                          }))}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => updatePropertySurvey(survey, 'complete_survey')}
+                        disabled={isUpdating}
+                      >
+                        Tandai survey selesai &amp; atur fee
+                      </button>
+                      <small>Booking fee hanya dapat ditetapkan setelah waktu survey sesuai jadwal.</small>
+                    </div>
+                  )}
+
+                  {survey.status === 'booked' && (
+                    <div className="seller-property-survey-actions">
+                      <button
+                        type="button"
+                        className="danger"
+                        onClick={() => updatePropertySurvey(survey, 'release_reservation')}
+                        disabled={isUpdating}
+                      >
+                        Lepas reservasi
+                      </button>
+                    </div>
+                  )}
+
+                  {survey.status === 'external_payment_reported' && (
+                    <div className="seller-property-survey-actions">
+                      <button
+                        type="button"
+                        onClick={() => confirmExternalPropertyPayment(survey)}
+                        disabled={isUpdating}
+                      >
+                        Konfirmasi pembayaran &amp; selesaikan
+                      </button>
+                    </div>
+                  )}
+                </article>
+              )
+            })}
           </div>
         )}
       </section>

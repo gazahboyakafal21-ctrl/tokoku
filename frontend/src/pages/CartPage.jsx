@@ -34,9 +34,13 @@ function CartPage() {
   const [searchParams] = useSearchParams()
   const buySlug = searchParams.get('buy')
   const buyVariantId = searchParams.get('variant')
+  const checkoutType = searchParams.get('checkout')
+  const propertySurveyId = searchParams.get('survey')
+  const isPropertyCheckout = ['property_booking_fee', 'property_purchase'].includes(checkoutType)
   const [addresses, setAddresses] = useState([])
   const [directListing, setDirectListing] = useState(null)
   const [directListingError, setDirectListingError] = useState('')
+  const [propertySurveyState, setPropertySurveyState] = useState(null)
   const [directQuantity, setDirectQuantity] = useState(1)
   const [selectedAddress, setSelectedAddress] = useState('')
   const [showAddressForm, setShowAddressForm] = useState(false)
@@ -90,6 +94,20 @@ function CartPage() {
       .then(({ data }) => {
         if (active) {
           const variants = data.listing.variants || []
+          const isPropertyListing = data.listing.type === 'product'
+            && data.listing.category?.slug === 'assets'
+          if (isPropertyListing !== isPropertyCheckout) {
+            setDirectListingError(isPropertyListing
+              ? 'Properti hanya dapat dibeli setelah mengajukan survey dan booking fee.'
+              : 'Jenis checkout properti tidak sesuai dengan listing ini.')
+            setDirectListing(null)
+            return
+          }
+          if (isPropertyCheckout && !propertySurveyId) {
+            setDirectListingError('Status survey properti tidak ditemukan.')
+            setDirectListing(null)
+            return
+          }
           const variantMatches = buyVariantId
             ? variants.some((variant) => String(variant.id) === buyVariantId && variant.stock > 0)
             : variants.length === 0
@@ -112,7 +130,36 @@ function CartPage() {
     return () => {
       active = false
     }
-  }, [buySlug, buyVariantId])
+  }, [buySlug, buyVariantId, isPropertyCheckout, propertySurveyId])
+
+  useEffect(() => {
+    if (!isPropertyCheckout || !directListing?.id || !propertySurveyId) return undefined
+
+    let active = true
+    api.get('/property-surveys/mine', { params: { listing_id: directListing.id } })
+      .then(({ data }) => {
+        if (active) {
+          setPropertySurveyState({
+            listingId: directListing.id,
+            surveys: data.surveys || [],
+            error: '',
+          })
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          setPropertySurveyState({
+            listingId: directListing.id,
+            surveys: [],
+            error: error.response?.data?.message || 'Status survey properti gagal dimuat.',
+          })
+        }
+      })
+
+    return () => {
+      active = false
+    }
+  }, [isPropertyCheckout, directListing?.id, propertySurveyId])
 
   useEffect(() => {
     api.get('/addresses').then(({ data }) => {
@@ -302,19 +349,24 @@ function CartPage() {
 
   const handleCheckout = () => {
     if (!sessionStorage.getItem('tokoku_token')) {
-      const redirect = buySlug ? `/cart?buy=${encodeURIComponent(buySlug)}` : '/cart'
+      const redirect = buySlug ? `/cart?${searchParams.toString()}` : '/cart'
       navigate(`/auth?redirect=${encodeURIComponent(redirect)}`)
       showToast('Silakan login sebelum melanjutkan checkout.', 'info')
       return
     }
 
-    if (!addresses.length) {
+    if (isPropertyCheckout && propertyCheckoutError) {
+      showToast(propertyCheckoutError, 'error')
+      return
+    }
+
+    if (!isPropertyCheckout && !addresses.length) {
       setShowAddressForm(true)
       showToast('Tambahkan alamat pengiriman sebelum checkout.', 'info')
       return
     }
 
-    if (!selectedAddress) {
+    if (!isPropertyCheckout && !selectedAddress) {
       showToast('Pilih alamat pengiriman.', 'info')
       return
     }
@@ -324,7 +376,7 @@ function CartPage() {
       return
     }
 
-    if (checkoutProductSubtotal > 0 && shippingQuote?.requires_shipping !== false) {
+    if (!isPropertyCheckout && checkoutProductSubtotal > 0 && shippingQuote?.requires_shipping !== false) {
       if (shippingLoading || !shippingQuote) {
         showToast('Tarif pengiriman belum selesai dimuat.', 'info')
         return
@@ -352,12 +404,12 @@ function CartPage() {
 
     setCheckingOut(true)
     const checkoutPayload = {
-      address_id: Number(selectedAddress),
       notes: '',
       payment_method: checkoutPaymentMethod,
     }
+    if (!isPropertyCheckout) checkoutPayload.address_id = Number(selectedAddress)
 
-    if (checkoutProductSubtotal > 0 && shippingQuote?.requires_shipping) {
+    if (!isPropertyCheckout && checkoutProductSubtotal > 0 && shippingQuote?.requires_shipping) {
       checkoutPayload.shipping_rate_ids = Object.fromEntries(
         shippingQuote.groups.map((group) => [
           String(group.shop_id),
@@ -367,6 +419,7 @@ function CartPage() {
     }
 
     if (
+      !isPropertyCheckout &&
       checkoutProductSubtotal > 0 &&
       selectedShippingTotal > 0 &&
       selectedVoucherClaim
@@ -377,6 +430,10 @@ function CartPage() {
       checkoutPayload.listing_id = directListing.id
       checkoutPayload.quantity = directQuantity
       if (buyVariantId) checkoutPayload.variant_id = Number(buyVariantId)
+    }
+    if (isPropertyCheckout) {
+      checkoutPayload.checkout_type = checkoutType
+      checkoutPayload.property_survey_request_id = Number(propertySurveyId)
     }
 
     api.post('/orders/checkout', checkoutPayload).then(({ data }) => {
@@ -429,10 +486,37 @@ function CartPage() {
     }
   }
 
+  const propertySurvey = propertySurveyState?.listingId === directListing?.id
+    ? propertySurveyState.surveys?.find((survey) => String(survey.id) === String(propertySurveyId))
+    : null
+  const isPropertySurveyEligible = checkoutType === 'property_booking_fee'
+    ? propertySurvey?.status === 'survey_completed'
+    : checkoutType === 'property_purchase'
+      ? propertySurvey?.status === 'booked' && propertySurvey.booking_order?.payment_status === 'paid'
+      : false
+  const propertyCheckoutPrice = isPropertySurveyEligible
+    ? checkoutType === 'property_booking_fee'
+      ? Number(propertySurvey.booking_fee_amount)
+      : Number(directListing?.price) - Number(propertySurvey.booking_fee_amount)
+    : null
+  const propertyCheckoutError = !isPropertyCheckout
+    ? ''
+    : propertySurveyState?.error
+      || (propertySurveyState?.listingId !== directListing?.id
+        ? 'Memuat status survey properti...'
+        : !propertySurvey
+          ? 'Survey properti tidak ditemukan.'
+          : !isPropertySurveyEligible
+            ? 'Status survey belum memenuhi syarat untuk checkout ini.'
+            : propertyCheckoutPrice < 1
+              ? 'Harga pembayaran properti tidak valid.'
+              : '')
+
   const checkoutItems = buySlug
     ? directListing
       ? [{
         ...mapListing(directListing),
+        price: isPropertyCheckout ? (propertyCheckoutPrice ?? directListing.price) : directListing.price,
         variant: directListing.variants?.find((variant) => String(variant.id) === buyVariantId)?.attributes || null,
         quantity: directQuantity,
       }]
@@ -450,7 +534,7 @@ function CartPage() {
     0
   )
   const directListingId = directListing?.id ?? null
-  const shippingRequestKey = selectedAddress && checkoutProductSubtotal > 0
+  const shippingRequestKey = !isPropertyCheckout && selectedAddress && checkoutProductSubtotal > 0
     ? JSON.stringify({
       addressId: Number(selectedAddress),
       listingId: buySlug ? directListingId : null,
@@ -479,7 +563,7 @@ function CartPage() {
     0
   )
   const checkoutSubtotal = checkoutProductSubtotal + checkoutServiceSubtotal
-  const checkoutPaymentMethod = checkoutServiceSubtotal > 0 && selectedPaymentMethod === 'cod'
+  const checkoutPaymentMethod = (isPropertyCheckout || checkoutServiceSubtotal > 0) && selectedPaymentMethod === 'cod'
     ? availablePaymentMethods.find((method) => method !== 'cod') || ''
     : selectedPaymentMethod
 
@@ -491,7 +575,7 @@ function CartPage() {
       .then(({ data }) => {
         if (!active) return
         const methods = (data.available_payment_methods || ['cod'])
-          .filter((method) => method !== 'cod' || checkoutServiceSubtotal === 0)
+          .filter((method) => method !== 'cod' || (!isPropertyCheckout && checkoutServiceSubtotal === 0))
         setAvailablePaymentMethods(methods)
         setSelectedPaymentMethod(
           methods.includes('midtrans')
@@ -504,8 +588,9 @@ function CartPage() {
       .catch((error) => {
         console.error('Metode pembayaran:', error)
         if (active) {
-          setAvailablePaymentMethods(checkoutServiceSubtotal === 0 ? ['cod'] : [])
-          setSelectedPaymentMethod(checkoutServiceSubtotal === 0 ? 'cod' : '')
+          const fallbackMethods = !isPropertyCheckout && checkoutServiceSubtotal === 0 ? ['cod'] : []
+          setAvailablePaymentMethods(fallbackMethods)
+          setSelectedPaymentMethod(fallbackMethods[0] || '')
         }
       })
       .finally(() => {
@@ -515,7 +600,7 @@ function CartPage() {
     return () => {
       active = false
     }
-  }, [checkoutServiceSubtotal])
+  }, [checkoutServiceSubtotal, isPropertyCheckout])
   const checkoutServiceDpAmount = checkoutItems.reduce(
     (total, item) => item.type === 'service'
       ? total + Math.round(
@@ -525,7 +610,9 @@ function CartPage() {
       : total,
     0
   )
-  const checkoutServiceFee = Math.round(checkoutProductSubtotal * 0.05)
+  const checkoutServiceFee = checkoutType === 'property_booking_fee'
+    ? 0
+    : Math.round(checkoutProductSubtotal * 0.05)
   const remainingServiceAmount = Math.max(
     0,
     checkoutServiceSubtotal - checkoutServiceDpAmount
@@ -553,7 +640,7 @@ function CartPage() {
     return total + Number(option?.shipping_fee || 0)
   }, 0)
 
-  const allShippingGroupsSelected = checkoutProductSubtotal <= 0 ||
+  const allShippingGroupsSelected = isPropertyCheckout || checkoutProductSubtotal <= 0 ||
     shippingQuote?.requires_shipping === false || (
       shippingGroups.length > 0 &&
       shippingGroups.every((group) =>
@@ -649,8 +736,14 @@ function CartPage() {
         <div className="cart-heading">
           <div>
             <span className="cart-kicker">SITOKO • BELANJA</span>
-            <h1>{buySlug ? 'Checkout Cepat' : 'Keranjang Belanja'}</h1>
-            <p>{buySlug ? 'Selesaikan pembelian listing ini tanpa mengubah isi keranjang.' : 'Periksa kembali produk pilihanmu sebelum melanjutkan.'}</p>
+            <h1>{isPropertyCheckout ? 'Checkout Properti' : buySlug ? 'Checkout Cepat' : 'Keranjang Belanja'}</h1>
+            <p>{isPropertyCheckout
+              ? checkoutType === 'property_booking_fee'
+                ? 'Booking fee dibayarkan ke SiTOKO menggunakan metode pembayaran yang tersedia.'
+                : 'Bayar sisa harga properti setelah booking fee berhasil dibayar.'
+              : buySlug
+                ? 'Selesaikan pembelian listing ini tanpa mengubah isi keranjang.'
+                : 'Periksa kembali produk pilihanmu sebelum melanjutkan.'}</p>
           </div>
 
           <div className="cart-heading-icon">
@@ -658,7 +751,13 @@ function CartPage() {
           </div>
         </div>
 
-        {buySlug && !directListing && !directListingError ? (
+        {isPropertyCheckout && !buySlug ? (
+          <section className="cart-empty">
+            <h2>Checkout properti tidak valid</h2>
+            <p>Pilih listing rumah atau tanah dan lanjutkan dari permintaan survey.</p>
+            <Link to="/products" className="cart-primary-button">Kembali ke katalog</Link>
+          </section>
+        ) : buySlug && !directListing && !directListingError ? (
           <section className="cart-empty">
             <p>Memuat listing untuk checkout...</p>
           </section>
@@ -689,7 +788,7 @@ function CartPage() {
               <div className="cart-step-connector complete" />
               <div className="cart-checkout-step current" aria-current="step">
                 <span>02</span>
-                <div><small>LANGKAH 02</small><strong>Pengiriman</strong></div>
+                <div><small>LANGKAH 02</small><strong>{isPropertyCheckout ? 'Detail transaksi' : 'Pengiriman'}</strong></div>
               </div>
               <div className="cart-step-connector" />
               <div className="cart-checkout-step">
@@ -699,11 +798,23 @@ function CartPage() {
             </div>
 
             <div className="cart-main-column">
+              {isPropertyCheckout && (
+                <section className={`cart-property-notice${propertyCheckoutError ? ' error' : ''}`} role="status">
+                  <strong>{checkoutType === 'property_booking_fee' ? 'Pembayaran booking fee' : 'Pelunasan properti'}</strong>
+                  <span>{propertyCheckoutError || (
+                    checkoutType === 'property_booking_fee'
+                      ? 'Booking fee diterima platform, tidak refundable, dan tidak mengurangi hak seller atas transaksi akhir.'
+                      : 'Nominal checkout adalah harga listing dikurangi booking fee yang sudah dibayarkan.'
+                  )}</span>
+                </section>
+              )}
               <section className="cart-items-section">
               <div className="cart-items-heading">
                 <div>
                   <span className="cart-section-eyebrow">RINGKASAN PRODUK</span>
-                  <h2>{buySlug ? 'Listing yang akan dibeli' : 'Produk Pilihanmu'}</h2>
+                  <h2>{isPropertyCheckout
+                    ? checkoutType === 'property_booking_fee' ? 'Booking fee properti' : 'Sisa harga properti'
+                    : buySlug ? 'Listing yang akan dibeli' : 'Produk Pilihanmu'}</h2>
                 </div>
                 <span className="cart-item-count">{checkoutCount} barang</span>
               </div>
@@ -790,7 +901,7 @@ function CartPage() {
               </div>
               </section>
 
-              <section className="cart-delivery-section">
+              {!isPropertyCheckout && <section className="cart-delivery-section">
               <header className="cart-feature-heading">
                 <div className="cart-feature-icon delivery"><MapPin size={20} /></div>
                 <div>
@@ -969,14 +1080,16 @@ function CartPage() {
                   </div>
                 </form>
               )}
-              </section>
+              </section>}
 
               <section className="cart-payment-card">
               <div className="cart-feature-icon payment"><ShieldCheck size={20} /></div>
               <div className="cart-payment-copy">
                 <span className="cart-section-eyebrow">PEMBAYARAN AMAN</span>
                 <h2>Pilih metode pembayaran</h2>
-                <p>Metode pembayaran pesanan ini akan diproses sesuai pilihanmu.</p>
+                <p>{isPropertyCheckout
+                  ? 'COD tidak tersedia untuk pembayaran transaksi properti.'
+                  : 'Metode pembayaran pesanan ini akan diproses sesuai pilihanmu.'}</p>
                 <div className="cart-payment-options">
                   {availablePaymentMethods.includes('midtrans') && (
                     <label>
@@ -1032,7 +1145,7 @@ function CartPage() {
                 <div className="cart-summary-icon"><ShoppingBag size={18} /></div>
               </div>
 
-              <section className="cart-voucher-box">
+              {!isPropertyCheckout && <section className="cart-voucher-box">
                 <form className="cart-voucher-form" onSubmit={handleClaimVoucher}>
                   <label htmlFor="cart-voucher-code">Punya kode voucher?</label>
                   <div className="cart-voucher-input-row">
@@ -1095,9 +1208,9 @@ function CartPage() {
                     </select>
                   </div>
                 )}
-              </section>
+              </section>}
 
-              {checkoutProductSubtotal > 0 &&
+              {!isPropertyCheckout && checkoutProductSubtotal > 0 &&
                 (shippingLoading || shippingError || shippingQuote?.requires_shipping) && (
                 <section className="cart-shipping-options">
                   <div className="cart-shipping-options-heading">
@@ -1169,7 +1282,7 @@ function CartPage() {
                 <strong>{formatPrice(checkoutSubtotal)}</strong>
               </div>
 
-              {checkoutProductSubtotal > 0 && (
+              {!isPropertyCheckout && checkoutProductSubtotal > 0 && (
                 <div className="cart-summary-row">
                   <span>Subtotal produk</span>
                   <strong>{formatPrice(checkoutProductSubtotal)}</strong>
@@ -1197,7 +1310,7 @@ function CartPage() {
                 </div>
               )}
 
-              {checkoutProductSubtotal > 0 && (
+              {!isPropertyCheckout && checkoutProductSubtotal > 0 && (
                 <>
                   <div className="cart-summary-row">
                     <span>Ongkos kirim</span>
@@ -1221,12 +1334,12 @@ function CartPage() {
                 </>
               )}
 
-              <div className="cart-summary-note">
+              {!isPropertyCheckout && <div className="cart-summary-note">
                 <PackageCheck size={18} />
                 Ongkir menggunakan tarif referensi terverifikasi. Penjual tetap memproses
                 pengiriman dan memperbarui nomor resi. Pajak saat ini Rp0 karena tarif
                 pajak belum dikonfigurasi.
-              </div>
+              </div>}
 
               <div className="cart-summary-total">
                 <span>Bayar sekarang</span>
@@ -1241,7 +1354,8 @@ function CartPage() {
                   checkingOut ||
                   paymentMethodsLoading ||
                   !checkoutPaymentMethod ||
-                  (checkoutProductSubtotal > 0 &&
+                  (isPropertyCheckout && (Boolean(propertyCheckoutError) || !propertySurvey)) ||
+                  (!isPropertyCheckout && checkoutProductSubtotal > 0 &&
                     (shippingLoading || !allShippingGroupsSelected))
                 }
               >
