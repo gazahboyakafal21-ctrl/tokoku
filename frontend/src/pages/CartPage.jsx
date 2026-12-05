@@ -38,6 +38,9 @@ function CartPage() {
   const propertySurveyId = searchParams.get('survey')
   const isPropertyCheckout = ['property_booking_fee', 'property_purchase'].includes(checkoutType)
   const [addresses, setAddresses] = useState([])
+  const [addressesLoading, setAddressesLoading] = useState(() =>
+    Boolean(sessionStorage.getItem('tokoku_token'))
+  )
   const [directListing, setDirectListing] = useState(null)
   const [directListingError, setDirectListingError] = useState('')
   const [propertySurveyState, setPropertySurveyState] = useState(null)
@@ -80,6 +83,7 @@ function CartPage() {
   const {
     cart,
     cartCount,
+    cartSyncing,
     updateQuantity,
     removeFromCart,
   } = useCart()
@@ -162,13 +166,25 @@ function CartPage() {
   }, [isPropertyCheckout, directListing?.id, propertySurveyId])
 
   useEffect(() => {
+    if (!sessionStorage.getItem('tokoku_token')) return undefined
+
+    let active = true
     api.get('/addresses').then(({ data }) => {
+      if (!active) return
       const rows = data.addresses || []
       setAddresses(rows)
       setSelectedAddress(String(rows.find((address) => address.is_default)?.id || rows[0]?.id || ''))
     }).catch((error) => {
-      showToast(error.response?.data?.message || 'Alamat gagal dimuat. Silakan coba lagi.', 'error')
+      if (active) {
+        showToast(error.response?.data?.message || 'Alamat gagal dimuat. Silakan coba lagi.', 'error')
+      }
+    }).finally(() => {
+      if (active) setAddressesLoading(false)
     })
+
+    return () => {
+      active = false
+    }
   }, [showToast])
 
   useEffect(() => {
@@ -376,22 +392,25 @@ function CartPage() {
       return
     }
 
+    if (!isAllCalculated) {
+      showToast(
+        checkoutBlockerMessage || 'Semua rincian biaya belum selesai terhitung.',
+        'info'
+      )
+      return
+    }
+
     if (!isPropertyCheckout && checkoutProductSubtotal > 0 && shippingQuote?.requires_shipping !== false) {
-      if (shippingLoading || !shippingQuote) {
-        showToast('Tarif pengiriman belum selesai dimuat.', 'info')
+      if (shippingCalculating || !shippingQuote) {
+        showToast('Tarif pengiriman belum selesai terhitung.', 'info')
         return
       }
 
-      const groups = shippingQuote.groups || []
-      const missingGroup = groups.find((group) =>
-        !group.available || !group.options?.some(
-          (option) =>
-            (option.carrier_code || String(option.rate_id)) ===
-            String(selectedShippingRates[group.shop_id] || '')
-        )
+      const missingGroup = selectedShippingGroups.find(
+        (group) => !group.available || !group.selectedOption
       )
 
-      if (!groups.length || missingGroup) {
+      if (!selectedShippingGroups.length || missingGroup) {
         showToast(
           missingGroup
             ? `Pilih kurir untuk toko ${missingGroup.shop_name}.`
@@ -535,13 +554,23 @@ function CartPage() {
     0
   )
   const directListingId = directListing?.id ?? null
-  const shippingRequestKey = !isPropertyCheckout && selectedAddress && checkoutProductSubtotal > 0
+  const isCartPending = !buySlug && cartSyncing
+  const shippingNeedsCalculation = !isPropertyCheckout && checkoutProductSubtotal > 0
+  const shippingWaitingAddress = shippingNeedsCalculation && !addressesLoading && !selectedAddress
+  const shippingRequestKey = shippingNeedsCalculation && !isCartPending && !addressesLoading && selectedAddress
     ? JSON.stringify({
       addressId: Number(selectedAddress),
       listingId: buySlug ? directListingId : null,
       quantity: buySlug ? directQuantity : null,
       variantId: buySlug ? buyVariantId : null,
-      cart: buySlug ? null : cart,
+      cart: buySlug
+        ? null
+        : cart.map((item) => ({
+          id: item.id,
+          listingId: item.listingId,
+          variantId: item.variantId,
+          quantity: item.quantity,
+        })),
       productSubtotal: checkoutProductSubtotal,
     })
     : ''
@@ -550,6 +579,11 @@ function CartPage() {
     : null
   const shippingLoading = Boolean(
     shippingRequestKey && shippingQuoteState?.key !== shippingRequestKey
+  )
+  const shippingCalculating = shippingNeedsCalculation && (
+    isCartPending ||
+    addressesLoading ||
+    shippingLoading
   )
   const shippingError = shippingQuoteState?.key === shippingRequestKey
     ? shippingQuoteState.error
@@ -634,22 +668,43 @@ function CartPage() {
 
   const shippingGroups = shippingQuote?.groups || []
 
-  const selectedShippingTotal = shippingGroups.reduce((total, group) => {
-    const option = group.options?.find(
-      (item) => (item.carrier_code || String(item.rate_id)) === String(selectedShippingRates[group.shop_id] || '')
-    )
-    return total + Number(option?.shipping_fee || 0)
-  }, 0)
+  const selectedShippingGroups = shippingGroups.map((group) => {
+    const selectedCode = String(selectedShippingRates[group.shop_id] || '')
+    const selectedOption = group.available
+      ? (group.options?.find(
+        (item) => (item.carrier_code || String(item.rate_id)) === selectedCode
+      ) || null)
+      : null
 
-  const allShippingGroupsSelected = isPropertyCheckout || checkoutProductSubtotal <= 0 ||
-    shippingQuote?.requires_shipping === false || (
-      shippingGroups.length > 0 &&
-      shippingGroups.every((group) =>
-        group.available && group.options?.some(
-          (item) => (item.carrier_code || String(item.rate_id)) === String(selectedShippingRates[group.shop_id] || '')
+    return {
+      ...group,
+      selectedOption,
+    }
+  })
+
+  const selectedShippingTotal = selectedShippingGroups.reduce(
+    (total, group) => total + Number(group.selectedOption?.shipping_fee || 0),
+    0
+  )
+
+  const shippingQuoteReady = !shippingNeedsCalculation || (
+    !shippingCalculating &&
+    !shippingError &&
+    Boolean(shippingQuote)
+  )
+
+  const allShippingGroupsSelected = !shippingNeedsCalculation || (
+    shippingQuoteReady && (
+      shippingQuote?.requires_shipping === false || (
+        selectedShippingGroups.length > 0 &&
+        selectedShippingGroups.every((group) =>
+          group.available &&
+          group.selectedOption !== null &&
+          Number.isFinite(Number(group.selectedOption.shipping_fee))
         )
       )
     )
+  )
 
   const eligibleVoucherClaims = myVouchers.filter((claim) =>
     !claim.used_at &&
@@ -665,8 +720,11 @@ function CartPage() {
   const voucherPercentage = Number(selectedVoucherClaim?.voucher?.discount_value || 0)
   const voucherCap = Number(selectedVoucherClaim?.voucher?.max_discount_amount || 0)
 
-  const estimatedVoucherDiscount = selectedVoucherClaim && selectedShippingTotal > 0 &&
-    voucherPercentage > 0 && voucherCap > 0
+  const estimatedVoucherDiscount = allShippingGroupsSelected &&
+    selectedVoucherClaim &&
+    selectedShippingTotal > 0 &&
+    voucherPercentage > 0 &&
+    voucherCap > 0
     ? Math.min(
       Math.round(selectedShippingTotal * voucherPercentage / 100),
       Math.round(voucherCap),
@@ -680,6 +738,55 @@ function CartPage() {
     checkoutServiceFee +
     selectedShippingTotal -
     estimatedVoucherDiscount
+
+  const checkoutBlockerMessage = (() => {
+    if (checkingOut) return ''
+    if (isCartPending) return 'Menunggu pembaruan keranjang dan perhitungan ulang ongkos kirim...'
+    if (buySlug && !directListing && !directListingError) return 'Memuat detail produk...'
+    if (buySlug && directListingError) return directListingError
+    if (isPropertyCheckout) {
+      if (propertyCheckoutError) return propertyCheckoutError
+      if (!propertySurvey || !(Number(propertyCheckoutPrice) > 0)) {
+        return 'Total pembayaran properti belum terhitung.'
+      }
+      if (paymentMethodsLoading) return 'Memuat metode pembayaran...'
+      if (!checkoutPaymentMethod) return 'Pilih metode pembayaran terlebih dahulu.'
+      return ''
+    }
+
+    if (!checkoutItems.length || checkoutSubtotal <= 0) {
+      return 'Total pesanan belum terhitung.'
+    }
+    if (addressesLoading) return 'Memuat alamat pengiriman...'
+    if (!selectedAddress) {
+      return 'Tambahkan atau pilih alamat pengiriman untuk menghitung ongkos kirim.'
+    }
+    if (shippingNeedsCalculation) {
+      if (shippingCalculating) return 'Menghitung estimasi berat, jarak, dan ongkos kirim...'
+      if (shippingError) return shippingError
+      if (!shippingQuote) return 'Tarif ongkos kirim belum terhitung.'
+      if (shippingQuote.requires_shipping !== false) {
+        const unavailableGroup = selectedShippingGroups.find((group) => !group.available)
+        if (unavailableGroup) {
+          return unavailableGroup.message || `Ongkos kirim toko ${unavailableGroup.shop_name} belum dapat dihitung.`
+        }
+        const unselectedGroup = selectedShippingGroups.find((group) => !group.selectedOption)
+        if (unselectedGroup || selectedShippingGroups.length === 0) {
+          return unselectedGroup
+            ? `Pilih kurir (JNE, JNT, atau TIKI) untuk toko ${unselectedGroup.shop_name} agar ongkir dan total terhitung.`
+            : 'Pilih kurir pengiriman terlebih dahulu agar total pesanan terhitung.'
+        }
+      }
+    }
+    if (paymentMethodsLoading) return 'Memuat metode pembayaran...'
+    if (!checkoutPaymentMethod) return 'Metode pembayaran belum tersedia.'
+    if (!Number.isFinite(checkoutPaymentAmount) || checkoutPaymentAmount <= 0) {
+      return 'Total pembayaran belum terhitung.'
+    }
+    return ''
+  })()
+
+  const isAllCalculated = checkoutBlockerMessage === ''
 
   useEffect(() => {
     if (!shippingRequestKey) return undefined
@@ -853,7 +960,7 @@ function CartPage() {
                         <div className="cart-quantity">
                           <button
                             type="button"
-                            disabled={item.type === 'service' || (buySlug
+                            disabled={item.type === 'service' || isCartPending || (buySlug
                               ? directQuantity <= 1
                               : item.quantity <= 1)}
                             onClick={() => buySlug
@@ -868,7 +975,7 @@ function CartPage() {
 
                           <button
                             type="button"
-                            disabled={item.type === 'service' || (buySlug
+                            disabled={item.type === 'service' || isCartPending || (buySlug
                               && directQuantity >= Number(directStock))}
                             onClick={() => buySlug
                               ? setDirectQuantity((quantity) => Math.min(
@@ -887,6 +994,7 @@ function CartPage() {
                         {!buySlug && <button
                           type="button"
                           className="cart-remove-button"
+                          disabled={isCartPending}
                           onClick={() => handleRemove(item)}
                           aria-label={`Hapus ${item.name}`}
                         >
@@ -1211,27 +1319,33 @@ function CartPage() {
                 )}
               </section>}
 
-              {!isPropertyCheckout && checkoutProductSubtotal > 0 &&
-                (shippingLoading || shippingError || shippingQuote?.requires_shipping) && (
+              {shippingNeedsCalculation &&
+                (shippingCalculating || shippingWaitingAddress || shippingError || shippingQuote?.requires_shipping) && (
                 <section className="cart-shipping-options">
                   <div className="cart-shipping-options-heading">
                     <Truck size={18} />
                     <strong>Pilihan kurir per toko</strong>
                   </div>
 
-                  {shippingLoading && (
-                    <p className="cart-shipping-status">
-                      Memuat tarif pengiriman...
+                  {shippingWaitingAddress && (
+                    <p className="cart-shipping-status error">
+                      Pilih atau tambahkan alamat pengiriman untuk menghitung tarif ongkos kirim (JNE, JNT, atau TIKI).
                     </p>
                   )}
 
-                  {!shippingLoading && shippingError && (
+                  {shippingCalculating && !shippingWaitingAddress && (
+                    <p className="cart-shipping-status">
+                      Menghitung estimasi jarak, berat, dan tarif ongkos kirim...
+                    </p>
+                  )}
+
+                  {!shippingCalculating && shippingError && (
                     <p className="cart-shipping-status error">
                       {shippingError}
                     </p>
                   )}
 
-                  {!shippingLoading && shippingQuote && shippingGroups.map((group) => (
+                  {!shippingCalculating && shippingQuote && selectedShippingGroups.map((group) => (
                     <div className="cart-shipping-group" key={group.shop_id}>
                       <label htmlFor={`shipping-shop-${group.shop_id}`}>
                         {group.shop_name}
@@ -1239,34 +1353,67 @@ function CartPage() {
                       {group.available && group.distance_km != null && group.billable_weight_grams != null && (
                         <small className="cart-shipping-meta">
                           Estimasi jarak {group.distance_km} km · Berat tagih {(group.billable_weight_grams / 1000).toLocaleString('id-ID')} kg
+                          {group.actual_weight_grams != null
+                            ? ` (berat produk ${(group.actual_weight_grams / 1000).toLocaleString('id-ID')} kg)`
+                            : ''}
                         </small>
                       )}
 
                       {group.available ? (
-                        <select
-                          id={`shipping-shop-${group.shop_id}`}
-                          value={selectedShippingRates[group.shop_id] || ''}
-                          onChange={(event) => setSelectedShippingRatesState((current) => ({
-                            key: shippingRequestKey,
-                            rates: {
-                              ...(current?.key === shippingRequestKey ? current.rates : {}),
-                              [group.shop_id]: event.target.value,
-                            },
-                          }))}
-                        >
-                          <option value="">Pilih kurir (JNE, JNT, atau TIKI)</option>
-                          {group.options.map((option) => (
-                            <option
-                              key={option.carrier_code || option.rate_id}
-                              value={option.carrier_code || option.rate_id}
-                            >
-                              {option.carrier} · {option.service} · {formatPrice(option.shipping_fee)}
-                              {option.estimated_min_days && option.estimated_max_days
-                                ? ` · ${option.estimated_min_days}-${option.estimated_max_days} hari`
-                                : ''}
-                            </option>
-                          ))}
-                        </select>
+                        <>
+                          <select
+                            id={`shipping-shop-${group.shop_id}`}
+                            disabled={shippingCalculating}
+                            value={selectedShippingRates[group.shop_id] || ''}
+                            onChange={(event) => setSelectedShippingRatesState((current) => ({
+                              key: shippingRequestKey,
+                              rates: {
+                                ...(current?.key === shippingRequestKey ? current.rates : {}),
+                                [group.shop_id]: event.target.value,
+                              },
+                            }))}
+                          >
+                            <option value="">Pilih kurir (JNE, JNT, atau TIKI)</option>
+                            {group.options.map((option) => (
+                              <option
+                                key={option.carrier_code || option.rate_id}
+                                value={option.carrier_code || option.rate_id}
+                              >
+                                {option.carrier} · {option.service} · {formatPrice(option.shipping_fee)}
+                                {option.estimated_min_days && option.estimated_max_days
+                                  ? ` · ${option.estimated_min_days}-${option.estimated_max_days} hari`
+                                  : ''}
+                              </option>
+                            ))}
+                          </select>
+
+                          {group.selectedOption ? (
+                            <div className="cart-shipping-selected-detail" role="status">
+                              <div className="cart-shipping-selected-header">
+                                <strong>
+                                  Kurir dipilih: {group.selectedOption.carrier} · {group.selectedOption.service}
+                                </strong>
+                                <strong>{formatPrice(group.selectedOption.shipping_fee)}</strong>
+                              </div>
+                              <p>
+                                Ongkos kirim untuk {group.shop_name}
+                                {group.selectedOption.estimated_min_days && group.selectedOption.estimated_max_days
+                                  ? ` · Estimasi tiba ${group.selectedOption.estimated_min_days}-${group.selectedOption.estimated_max_days} hari`
+                                  : ''}
+                                {group.selectedOption.billable_weight_grams != null
+                                  ? ` · Berat ${(group.selectedOption.billable_weight_grams / 1000).toLocaleString('id-ID')} kg`
+                                  : ''}
+                                {group.selectedOption.distance_km != null
+                                  ? ` · Jarak ${group.selectedOption.distance_km} km`
+                                  : ''}
+                              </p>
+                            </div>
+                          ) : (
+                            <small className="cart-shipping-hint">
+                              Pilih kurir di atas agar keterangan dan biaya ongkos kirim toko ini terhitung.
+                            </small>
+                          )}
+                        </>
                       ) : (
                         <p className="cart-shipping-status error">
                           {group.message || 'Tarif pengiriman belum tersedia.'}
@@ -1319,16 +1466,63 @@ function CartPage() {
                 </div>
               )}
 
-              {!isPropertyCheckout && checkoutProductSubtotal > 0 && (
+              {shippingNeedsCalculation && (
                 <>
                   <div className="cart-summary-row">
-                    <span>Ongkos kirim</span>
+                    <span>
+                      Ongkos kirim
+                      {selectedShippingGroups.some((group) => group.selectedOption)
+                        ? ` (${selectedShippingGroups
+                          .filter((group) => group.selectedOption)
+                          .map((group) => group.selectedOption.carrier)
+                          .join(', ')})`
+                        : ''}
+                    </span>
                     <strong>
-                      {allShippingGroupsSelected
-                        ? formatPrice(selectedShippingTotal)
-                        : 'Pilih kurir tiap toko'}
+                      {shippingCalculating
+                        ? 'Menghitung...'
+                        : allShippingGroupsSelected
+                          ? formatPrice(selectedShippingTotal)
+                          : 'Belum terhitung'}
                     </strong>
                   </div>
+
+                  {!shippingCalculating &&
+                    shippingQuote?.requires_shipping !== false &&
+                    selectedShippingGroups.length > 0 && (
+                    <div className="cart-shipping-breakdown">
+                      {selectedShippingGroups.map((group) => (
+                        <div className="cart-shipping-breakdown-row" key={group.shop_id}>
+                          {group.selectedOption ? (
+                            <>
+                              <span>
+                                <strong>
+                                  {group.selectedOption.carrier} {group.selectedOption.service}
+                                </strong>
+                                {' · '}
+                                {group.shop_name}
+                                {group.selectedOption.billable_weight_grams != null
+                                  ? ` · ${(group.selectedOption.billable_weight_grams / 1000).toLocaleString('id-ID')} kg`
+                                  : ''}
+                                {group.selectedOption.distance_km != null
+                                  ? ` · ${group.selectedOption.distance_km} km`
+                                  : ''}
+                                {group.selectedOption.estimated_min_days && group.selectedOption.estimated_max_days
+                                  ? ` · ${group.selectedOption.estimated_min_days}-${group.selectedOption.estimated_max_days} hari`
+                                  : ''}
+                              </span>
+                              <strong>{formatPrice(group.selectedOption.shipping_fee)}</strong>
+                            </>
+                          ) : (
+                            <>
+                              <span>{group.shop_name} · Kurir belum dipilih</span>
+                              <strong>Belum terhitung</strong>
+                            </>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
                   {estimatedVoucherDiscount > 0 && (
                     <div className="cart-summary-row">
@@ -1350,21 +1544,26 @@ function CartPage() {
 
               <div className="cart-summary-total">
                 <span>Bayar sekarang</span>
-                <strong>{formatPrice(checkoutPaymentAmount)}</strong>
+                <strong>
+                  {isAllCalculated
+                    ? formatPrice(checkoutPaymentAmount)
+                    : shippingCalculating || isCartPending || addressesLoading || paymentMethodsLoading
+                      ? 'Menghitung...'
+                      : 'Belum terhitung'}
+                </strong>
               </div>
+
+              {!isAllCalculated && checkoutBlockerMessage && (
+                <p className="cart-checkout-blocker" role="status">
+                  {checkoutBlockerMessage}
+                </p>
+              )}
 
               <button
                 type="button"
                 className="cart-checkout-button"
                 onClick={handleCheckout}
-                disabled={
-                  checkingOut ||
-                  paymentMethodsLoading ||
-                  !checkoutPaymentMethod ||
-                  (isPropertyCheckout && (Boolean(propertyCheckoutError) || !propertySurvey)) ||
-                  (!isPropertyCheckout && checkoutProductSubtotal > 0 &&
-                    (shippingLoading || !allShippingGroupsSelected))
-                }
+                disabled={checkingOut || !isAllCalculated}
               >
                 {checkingOut ? 'Memproses...' : 'Lanjut ke pembayaran'} <ArrowRight size={17} />
               </button>
