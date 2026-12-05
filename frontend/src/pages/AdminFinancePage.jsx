@@ -37,6 +37,7 @@ export default function AdminFinancePage() {
   const [insights, setInsights] = useState(null)
   const [shops, setShops] = useState([])
   const [withdrawals, setWithdrawals] = useState([])
+  const [completedOrders, setCompletedOrders] = useState([])
   const [payoutConfigured, setPayoutConfigured] = useState(false)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState('')
@@ -61,6 +62,7 @@ export default function AdminFinancePage() {
       setInsights(insightResponse.data)
       setShops(payoutResponse.data.shops || [])
       setWithdrawals(payoutResponse.data.withdrawals?.data || [])
+      setCompletedOrders(payoutResponse.data.completed_orders || [])
       setPayoutConfigured(Boolean(payoutResponse.data.payout_configured))
     } catch (requestError) {
       if (requestError.response?.status === 401) {
@@ -301,6 +303,59 @@ export default function AdminFinancePage() {
                 </div>
               </div>
             </>
+          )}
+        </section>
+
+        <section className="finance-section finance-payout-section">
+          <div className="finance-section-heading">
+            <div>
+              <h2>Pesanan Produk & Layanan Selesai (Terkonfirmasi)</h2>
+              <p>Daftar pesanan yang telah diselesaikan/di-ACC seller dan dikonfirmasi pembeli sehingga saldo tersedia siap dicairkan.</p>
+            </div>
+          </div>
+          {completedOrders.length ? (
+            <div className="finance-table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Pesanan / Toko</th>
+                    <th>Pembeli &amp; Item</th>
+                    <th>Nominal</th>
+                    <th>Konfirmasi &amp; Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {completedOrders.map((item) => (
+                    <tr key={item.id}>
+                      <td>
+                        {item.shop_name}
+                        <small>{item.seller_order_number} · {item.order_number}</small>
+                      </td>
+                      <td>
+                        {item.buyer_name}
+                        <small>
+                          {(item.items || []).map((entry) => `${entry.listing_title} (${entry.quantity}×)`).join(', ')}
+                        </small>
+                      </td>
+                      <td>
+                        {money(item.total_amount)}
+                        <small>Saldo toko: {money(item.available_balance)}</small>
+                      </td>
+                      <td>
+                        <span className="finance-status paid">Selesai</span>
+                        <small>
+                          {item.buyer_received_at ? 'Pembeli konfirmasi ✓' : 'Menunggu konfirmasi pembeli'}
+                          {' · '}
+                          {item.seller_accepted_at ? 'ACC Seller ✓' : 'Selesai'}
+                        </small>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="finance-empty">Belum ada pesanan produk atau layanan yang selesai.</p>
           )}
         </section>
 

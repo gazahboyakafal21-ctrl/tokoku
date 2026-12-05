@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\PaymentGatewayConfig;
+use App\Models\SellerOrder;
 use App\Models\SellerPayoutAccount;
 use App\Models\SellerWallet;
 use App\Models\Shop;
@@ -41,9 +42,42 @@ class AdminPayoutController extends Controller
             ->latest()
             ->paginate(30);
 
+        $completedOrders = SellerOrder::query()
+            ->where('status', 'completed')
+            ->with([
+                'shop:id,name,slug',
+                'shop.wallet:id,shop_id,available_balance',
+                'order:id,order_number,user_id,payment_status,order_type',
+                'order.user:id,name,email',
+                'items:id,seller_order_id,listing_title,listing_type,quantity,subtotal',
+            ])
+            ->latest('updated_at')
+            ->limit(30)
+            ->get()
+            ->map(fn (SellerOrder $sellerOrder) => [
+                'id' => $sellerOrder->id,
+                'seller_order_number' => $sellerOrder->seller_order_number,
+                'order_number' => $sellerOrder->order?->order_number,
+                'shop_id' => $sellerOrder->shop_id,
+                'shop_name' => $sellerOrder->shop?->name ?? $sellerOrder->shop_name,
+                'buyer_name' => $sellerOrder->order?->user?->name ?? 'Pembeli',
+                'payment_status' => $sellerOrder->order?->payment_status,
+                'total_amount' => (float) $sellerOrder->total_amount,
+                'available_balance' => (float) ($sellerOrder->shop?->wallet?->available_balance ?? 0),
+                'buyer_received_at' => $sellerOrder->buyer_received_at?->toISOString(),
+                'seller_accepted_at' => $sellerOrder->seller_accepted_at?->toISOString(),
+                'completed_at' => ($sellerOrder->seller_accepted_at ?? $sellerOrder->updated_at)?->toISOString(),
+                'items' => $sellerOrder->items->map(fn ($item) => [
+                    'listing_title' => $item->listing_title,
+                    'listing_type' => $item->listing_type,
+                    'quantity' => $item->quantity,
+                ])->values(),
+            ]);
+
         return response()->json([
             'shops' => $shops,
             'withdrawals' => $withdrawals->through(fn (WithdrawalRequest $withdrawal) => $this->withdrawalData($withdrawal)),
+            'completed_orders' => $completedOrders,
             'payout_configured' => $this->payoutCredentialsAvailable(),
             'manual_payout_enabled' => true,
         ]);

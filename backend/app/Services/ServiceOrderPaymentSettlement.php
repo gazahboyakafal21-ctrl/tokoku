@@ -133,8 +133,18 @@ class ServiceOrderPaymentSettlement
             ->where('payment_status', '!=', 'paid')
             ->whereHas('serviceOrder.orderItem.sellerOrder', fn ($query) => $query->where('order_id', $order->id))
             ->exists();
+        $nextPaymentStatus = $hasUnpaidFinalMilestone ? 'partially_paid' : 'paid';
+        $nextOrderStatus = $order->status === 'pending' ? 'processing' : $order->status;
+        if (
+            $nextPaymentStatus === 'paid'
+            && $order->sellerOrders()->exists()
+            && $order->sellerOrders()->where('status', '!=', 'completed')->doesntExist()
+        ) {
+            $nextOrderStatus = 'completed';
+        }
         $order->update([
-            'payment_status' => $hasUnpaidFinalMilestone ? 'partially_paid' : 'paid',
+            'payment_status' => $nextPaymentStatus,
+            'status' => $nextOrderStatus,
         ]);
 
         return $order;

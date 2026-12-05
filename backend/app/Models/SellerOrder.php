@@ -24,6 +24,9 @@ class SellerOrder extends Model
         'discount_amount',
         'total_amount',
         'status',
+        'buyer_received_at',
+        'buyer_received_note',
+        'seller_accepted_at',
         'notes',
     ];
 
@@ -35,6 +38,8 @@ class SellerOrder extends Model
             'shipping_details' => 'array',
             'discount_amount' => 'decimal:2',
             'total_amount' => 'decimal:2',
+            'buyer_received_at' => 'datetime',
+            'seller_accepted_at' => 'datetime',
         ];
     }
 

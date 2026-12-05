@@ -988,7 +988,13 @@ function SellerDashboardPage() {
 
             <SellerVoucherPanel shop={shop} disabled={isShopSuspended} />
 
-            <SellerInventoryPanel shop={shop} />
+            <SellerInventoryPanel
+              shop={shop}
+              onOrderCompleted={() => {
+                refreshInsights()
+                refreshPayoutRequests()
+              }}
+            />
               </>
             )}
           </>

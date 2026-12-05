@@ -39,7 +39,7 @@ const emptyForm = {
   images: [],
 }
 
-export default function SellerInventoryPanel({ shop }) {
+export default function SellerInventoryPanel({ shop, onOrderCompleted }) {
   const { confirmAction } = useFeedback()
   const [categories, setCategories] = useState([])
   const [listings, setListings] = useState([])
@@ -417,8 +417,15 @@ export default function SellerInventoryPanel({ shop }) {
     setNotice('')
     try {
       await api.put(`/seller/orders/${order.id}/status`, { status, ...extra })
-      setNotice('Status pesanan berhasil diperbarui.')
+      setNotice(
+        status === 'completed'
+          ? 'Pesanan selesai & di-ACC. Saldo tersedia toko telah diperbarui dan dapat diajukan pencairannya.'
+          : 'Status pesanan berhasil diperbarui.'
+      )
       await loadData()
+      if (status === 'completed') {
+        onOrderCompleted?.()
+      }
     } catch (err) {
       setError(err.response?.data?.message || 'Status pesanan gagal diperbarui.')
     }
@@ -1190,7 +1197,26 @@ export default function SellerInventoryPanel({ shop }) {
                     <small>Menunggu pembayaran customer sebelum pesanan dapat diproses.</small>
                 )}
                 {order.status === 'shipped' && order.items?.some((item) => item.listing_type === 'product') && (
-                  <button type="button" onClick={() => updateOrderStatus(order, 'completed')}>Selesaikan</button>
+                  <>
+                    <small style={{ color: order.buyer_received_at ? '#15803d' : '#b45309', fontWeight: 600 }}>
+                      {order.buyer_received_at
+                        ? `Pembeli sudah konfirmasi pesanan diterima (${new Date(order.buyer_received_at).toLocaleString('id-ID')}). ACC untuk menyelesaikan & mencairkan saldo.`
+                        : 'Menunggu pembeli mengonfirmasi pesanan diterima.'}
+                    </small>
+                    <button type="button" onClick={() => updateOrderStatus(order, 'completed')}>
+                      {order.buyer_received_at ? 'ACC & Selesaikan Pesanan' : 'ACC Selesaikan'}
+                    </button>
+                  </>
+                )}
+                {order.status === 'completed' && !order.seller_accepted_at && order.order?.order_type !== 'property_purchase' && (
+                  <button type="button" onClick={() => updateOrderStatus(order, 'completed')}>
+                    ACC Layanan Selesai
+                  </button>
+                )}
+                {order.status === 'completed' && order.seller_accepted_at && (
+                  <small style={{ color: '#15803d', fontWeight: 600 }}>
+                    Di-ACC seller ({new Date(order.seller_accepted_at).toLocaleString('id-ID')}) · Saldo tersedia siap dicairkan.
+                  </small>
                 )}
                 {['pending', 'cancelled'].includes(order.status) && (
                   <button

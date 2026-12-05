@@ -930,6 +930,7 @@ class OrderController extends Controller
                 || $order->payment_status !== 'pending'
                 || $payment?->status !== 'pending'
                 || $order->sellerOrders()->where('status', '!=', 'pending')->exists()
+                || $order->sellerOrders()->whereHas('shipments')->exists()
             ) {
                 return false;
             }
@@ -941,11 +942,104 @@ class OrderController extends Controller
 
         if (! $cancelled) {
             return response()->json([
-                'message' => 'Pesanan tidak dapat dibatalkan karena status pembayaran sudah berubah.',
+                'message' => 'Pesanan tidak dapat dibatalkan karena sudah diproses, dikirim, atau status pembayaran berubah.',
             ], 409);
         }
 
         return response()->json(['message' => 'Pesanan berhasil dibatalkan.']);
+    }
+
+    public function confirmBuyerReceipt(
+        Request $request,
+        int $orderId,
+        int $sellerOrderId
+    ): JsonResponse {
+        $validated = $request->validate([
+            'note' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $userId = (int) $request->user()->id;
+
+        $order = DB::transaction(function () use ($orderId, $sellerOrderId, $userId, $validated) {
+            $order = Order::query()
+                ->whereKey($orderId)
+                ->where('user_id', $userId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $sellerOrder = SellerOrder::query()
+                ->whereKey($sellerOrderId)
+                ->where('order_id', $order->id)
+                ->with(['items.serviceOrder', 'shipments'])
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($order->status === 'cancelled' || $sellerOrder->status === 'cancelled') {
+                abort(409, 'Pesanan yang dibatalkan tidak dapat dikonfirmasi.');
+            }
+
+            if ($sellerOrder->buyer_received_at !== null) {
+                abort(409, 'Pesanan sudah dikonfirmasi diterima oleh pembeli.');
+            }
+
+            $hasProductItems = $sellerOrder->items->contains(fn ($item) => $item->listing_type === 'product');
+            $hasServiceItems = $sellerOrder->items->contains(fn ($item) => $item->listing_type === 'service');
+            $isPropertyPurchase = $order->order_type === 'property_purchase';
+
+            if ($hasProductItems && ! $isPropertyPurchase) {
+                if (! in_array($sellerOrder->status, ['shipped', 'completed'], true)) {
+                    abort(422, 'Pesanan barang hanya dapat dikonfirmasi diterima setelah resi dikirim oleh toko.');
+                }
+            } elseif ($hasServiceItems) {
+                $serviceReady = $sellerOrder->status === 'completed'
+                    || $sellerOrder->items->every(
+                        fn ($item) => ! $item->serviceOrder
+                            || in_array($item->serviceOrder->status, ['delivered', 'completed'], true)
+                    );
+                if (! $serviceReady || ! in_array($order->payment_status, ['paid', 'partially_paid'], true)) {
+                    abort(422, 'Konfirmasi selesai layanan tersedia setelah hasil layanan diunggah dan pembayaran terkonfirmasi.');
+                }
+            } elseif (! in_array($sellerOrder->status, ['shipped', 'completed'], true)) {
+                abort(422, 'Pesanan belum dapat dikonfirmasi selesai.');
+            }
+
+            $sellerOrder->forceFill([
+                'buyer_received_at' => now(),
+                'buyer_received_note' => isset($validated['note']) && trim((string) $validated['note']) !== ''
+                    ? trim((string) $validated['note'])
+                    : null,
+            ])->save();
+
+            $sellerOrder->shipments()
+                ->where('status', '!=', 'delivered')
+                ->update([
+                    'status' => 'delivered',
+                    'delivered_at' => now(),
+                ]);
+
+            SellerOrderStatusHistory::create([
+                'seller_order_id' => $sellerOrder->id,
+                'old_status' => $sellerOrder->status,
+                'new_status' => $sellerOrder->status,
+                'note' => 'Pembeli mengonfirmasi pesanan telah diterima. Menunggu ACC penyelesaian oleh penjual.',
+            ]);
+
+            return $order->fresh([
+                'sellerOrders.shop:id,name,slug',
+                'sellerOrders.reviews' => fn ($reviews) => $reviews->where('reviewer_user_id', $userId),
+                'sellerOrders.shipments',
+                'sellerOrders.items.serviceOrder.milestones',
+                'sellerOrders.items.serviceOrder.deliverables',
+                'payments.transferProofs',
+            ]);
+        });
+
+        $this->attachPaymentActionData($order);
+
+        return response()->json([
+            'message' => 'Terima kasih! Konfirmasi pesanan diterima tercatat dan menunggu ACC penjual agar saldo dapat dicairkan.',
+            'order' => $order,
+        ]);
     }
 
     private function attachPaymentActionData(Order $order): void
@@ -961,9 +1055,14 @@ class OrderController extends Controller
         $clientKey = is_array($providerResponse)
             ? ($providerResponse['client_key'] ?? null)
             : null;
+        $hasProgressedSellerOrder = $order->sellerOrders->contains(
+            fn (SellerOrder $sellerOrder) => $sellerOrder->status !== 'pending'
+                || $sellerOrder->shipments->isNotEmpty()
+        );
         $canCancel = $order->status === 'pending'
             && $order->payment_status === 'pending'
-            && $payment?->status === 'pending';
+            && $payment?->status === 'pending'
+            && ! $hasProgressedSellerOrder;
         $canContinuePayment = $payment?->status === 'pending'
             && $payment->expired_at?->isFuture()
             && $payment->provider === 'midtrans'
@@ -1310,13 +1409,26 @@ class OrderController extends Controller
             }
 
             $oldStatus = $sellerOrder->status;
-            $sellerOrder->update(['status' => $validated['status']]);
-            SellerOrderStatusHistory::create([
-                'seller_order_id' => $sellerOrder->id,
-                'old_status' => $oldStatus,
-                'new_status' => $validated['status'],
-                'note' => $validated['note'] ?? null,
-            ]);
+            $updatePayload = ['status' => $validated['status']];
+            if ($validated['status'] === 'completed' && $sellerOrder->seller_accepted_at === null) {
+                $updatePayload['seller_accepted_at'] = now();
+            }
+
+            $sellerOrder->update($updatePayload);
+
+            $historyNote = $validated['note'] ?? null;
+            if ($historyNote === null && $validated['status'] === 'completed') {
+                $historyNote = 'Pesanan diselesaikan dan di-ACC oleh penjual.';
+            }
+
+            if ($oldStatus !== $validated['status'] || $historyNote !== null) {
+                SellerOrderStatusHistory::create([
+                    'seller_order_id' => $sellerOrder->id,
+                    'old_status' => $oldStatus,
+                    'new_status' => $validated['status'],
+                    'note' => $historyNote,
+                ]);
+            }
 
             if ($validated['status'] === 'shipped') {
                 $shippingDetails = $sellerOrder->shipping_details ?? [];
@@ -1337,9 +1449,23 @@ class OrderController extends Controller
                 ]);
             }
 
+            $order = $sellerOrder->order;
+            if ($order) {
+                if (in_array($validated['status'], ['processing', 'shipped'], true) && $order->status === 'pending') {
+                    $order->update(['status' => 'processing']);
+                }
+
+                if ($validated['status'] === 'completed') {
+                    $order->update([
+                        'status' => $order->sellerOrders()->where('status', '!=', 'completed')->doesntExist()
+                            ? 'completed'
+                            : 'processing',
+                    ]);
+                }
+            }
+
             if ($validated['status'] === 'completed') {
                 $sellerOrder->shipments()->update(['status' => 'delivered', 'delivered_at' => now()]);
-                $order = $sellerOrder->order;
                 $codPayment = $order?->payments()->where('provider', 'cod')->first();
                 if ($codPayment && $order->sellerOrders()->where('status', '!=', 'completed')->doesntExist()) {
                     $codPayment->update([
@@ -1354,7 +1480,7 @@ class OrderController extends Controller
                         $wallets->creditCompletedOrder($completedSellerOrder);
                     }
                 } else {
-                    $wallets->creditCompletedOrder($sellerOrder);
+                    $wallets->creditCompletedOrder($sellerOrder->fresh(['order', 'commission']));
                 }
 
                 if ($isPropertyPurchase) {

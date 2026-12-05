@@ -198,6 +198,9 @@ Route::middleware(['auth:sanctum', 'account.active'])->group(function () {
     Route::post('/shipping/quotes', [ShippingQuoteController::class, 'quote'])->middleware('throttle:20,1');
     Route::post('/orders/checkout', [OrderController::class, 'checkout']);
     Route::post('/orders/{orderId}/cancel', [OrderController::class, 'cancel']);
+    Route::post('/orders/{orderId}/seller-orders/{sellerOrderId}/confirm-receipt', [OrderController::class, 'confirmBuyerReceipt'])
+        ->whereNumber('orderId')
+        ->whereNumber('sellerOrderId');
     Route::get('/catalog/shops/{shopId}/review-eligibility', [ShopReviewController::class, 'eligibility']);
     Route::post('/catalog/shops/{shopId}/reviews', [ShopReviewController::class, 'store'])->middleware('throttle:10,1');
 

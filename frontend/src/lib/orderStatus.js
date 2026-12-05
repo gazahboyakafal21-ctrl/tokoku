@@ -18,12 +18,15 @@ export function getOrderStatus(order) {
     return 'cancelled'
   }
 
-  if (order.payment_status === 'pending' && !isCod) return 'awaiting_payment'
-  if (!['paid', 'partially_paid'].includes(order.payment_status)) return 'awaiting_payment'
   if (sellerOrders.length > 0 && sellerOrders.every(({ status }) => status === 'completed')) {
     return 'completed'
   }
   if (sellerOrders.some(({ status }) => status === 'shipped')) return 'shipped'
+  if (sellerOrders.some(({ status }) => status === 'processing')) return 'processing'
+
+  if (!isCod && !['paid', 'partially_paid'].includes(order.payment_status)) {
+    return 'awaiting_payment'
+  }
 
   return 'processing'
 }

@@ -81,6 +81,7 @@ export default function OrdersPage() {
   const [actionError, setActionError] = useState('')
   const [actionMessage, setActionMessage] = useState('')
   const [cancellingOrderId, setCancellingOrderId] = useState(null)
+  const [confirmingSellerOrderId, setConfirmingSellerOrderId] = useState(null)
   const [downloadingDeliverableId, setDownloadingDeliverableId] = useState(null)
   const [previewDeliverable, setPreviewDeliverable] = useState(null)
   const [ratings, setRatings] = useState({})
@@ -173,6 +174,27 @@ export default function OrdersPage() {
       if (requestError.response?.status === 409) loadOrders()
     } finally {
       setCancellingOrderId(null)
+    }
+  }
+
+  const confirmBuyerReceipt = async (order, sellerOrder) => {
+    setConfirmingSellerOrderId(sellerOrder.id)
+    setActionError('')
+    setActionMessage('')
+    try {
+      const { data } = await api.post(
+        `/orders/${order.id}/seller-orders/${sellerOrder.id}/confirm-receipt`
+      )
+      setActionMessage(
+        data.message || 'Pesanan dikonfirmasi diterima. Menunggu ACC seller agar saldo dapat dicairkan.'
+      )
+      loadOrders()
+    } catch (requestError) {
+      setActionError(
+        requestError.response?.data?.message || 'Konfirmasi pesanan diterima gagal diproses.'
+      )
+    } finally {
+      setConfirmingSellerOrderId(null)
     }
   }
 
@@ -319,7 +341,19 @@ export default function OrdersPage() {
                     <section className="order-seller-group" key={sellerOrder.id}>
                       <div className="order-seller-name">
                         <span>{sellerOrder.shop?.name || sellerOrder.shop_name || 'Toko SiTOKO - Serba Ada'}</span>
-                        <small>{sellerOrder.seller_order_number}</small>
+                        <small>
+                          {sellerOrder.seller_order_number}
+                          {' · '}
+                          {sellerOrder.status === 'completed'
+                            ? sellerOrder.seller_accepted_at
+                              ? 'Selesai · Di-ACC seller'
+                              : 'Selesai'
+                            : sellerOrder.status === 'shipped'
+                              ? sellerOrder.buyer_received_at
+                                ? 'Diterima pembeli · Menunggu ACC seller'
+                                : 'Dikirim'
+                              : orderStatusLabels[sellerOrder.status] || sellerOrder.status}
+                        </small>
                       </div>
                       {(sellerOrder.shipments || []).map((shipment) => (
                         <div className="order-shipment-info" key={shipment.id}>
@@ -401,6 +435,64 @@ export default function OrdersPage() {
                           )}
                         </div>
                       ))}
+                      {(() => {
+                        const hasService = (sellerOrder.items || []).some((item) => item.listing_type === 'service')
+                        const hasProduct = (sellerOrder.items || []).some((item) => item.listing_type === 'product')
+                        const serviceReadyForReceipt = hasService
+                          && !hasProduct
+                          && ['paid', 'partially_paid'].includes(order.payment_status)
+                          && (
+                            sellerOrder.status === 'completed'
+                            || (sellerOrder.items || []).every((item) => (
+                              !item.service_order
+                              || ['delivered', 'completed'].includes(item.service_order.status)
+                            ))
+                          )
+                        const canConfirmReceipt = !sellerOrder.buyer_received_at && (
+                          (hasProduct && sellerOrder.status === 'shipped')
+                          || serviceReadyForReceipt
+                        )
+
+                        return (
+                          <>
+                            {canConfirmReceipt && (
+                              <div className="order-confirm-receipt-box">
+                                <span>
+                                  {hasProduct
+                                    ? 'Barang sudah sampai? Konfirmasi agar penjual dapat ACC dan menyelesaikan pesanan.'
+                                    : 'Hasil layanan sudah sesuai? Konfirmasi selesai agar diteruskan ke penjual dan Admin SiTOKO.'}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="order-confirm-receipt-button"
+                                  disabled={confirmingSellerOrderId === sellerOrder.id}
+                                  onClick={() => confirmBuyerReceipt(order, sellerOrder)}
+                                >
+                                  <CheckCircle2 size={15} />
+                                  {confirmingSellerOrderId === sellerOrder.id
+                                    ? 'Mengonfirmasi...'
+                                    : hasProduct
+                                      ? 'Konfirmasi Pesanan Diterima'
+                                      : 'Konfirmasi Layanan Selesai'}
+                                </button>
+                              </div>
+                            )}
+
+                            {sellerOrder.buyer_received_at && (
+                              <div className="order-confirm-receipt-status" role="status">
+                                <CheckCircle2 size={15} />
+                                <span>
+                                  Dikonfirmasi diterima pada {formatDate(sellerOrder.buyer_received_at)}
+                                  {sellerOrder.seller_accepted_at || sellerOrder.status === 'completed'
+                                    ? ' · Sudah di-ACC penjual & selesai.'
+                                    : ' · Menunggu ACC penjual.'}
+                                </span>
+                              </div>
+                            )}
+                          </>
+                        )
+                      })()}
+
                       {sellerOrder.reviews?.length ? (
                         <div className="order-review-submitted">
                           <strong>
@@ -480,8 +572,11 @@ export default function OrdersPage() {
                   {order.displayStatus === 'awaiting_payment'
                     && order.order_type !== 'property_external_payment' && (() => {
                     const { canCancel, expired } = getPaymentActions(order)
+                    const sellerHasProgressed = (order.seller_orders || []).some(
+                      (sellerOrder) => sellerOrder.status !== 'pending' || (sellerOrder.shipments && sellerOrder.shipments.length > 0)
+                    )
 
-                    if (order.payment_status !== 'pending' || order.status !== 'pending') {
+                    if (order.payment_status !== 'pending' || order.status !== 'pending' || sellerHasProgressed) {
                       return null
                     }
 
