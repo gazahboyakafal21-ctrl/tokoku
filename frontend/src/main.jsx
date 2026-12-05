@@ -20,6 +20,7 @@ import AdminModerationPage from './pages/AdminModerationPage.jsx'
 import AdminPaymentSettingsPage from './pages/AdminPaymentSettingsPage.jsx'
 import AdminManualPaymentsPage from './pages/AdminManualPaymentsPage.jsx'
 import AdminFinancePage from './pages/AdminFinancePage.jsx'
+import AdminVouchersPage from './pages/AdminVouchersPage.jsx'
 import AppErrorBoundary from './components/AppErrorBoundary.jsx'
 import { FeedbackProvider } from './components/FeedbackProvider.jsx'
 import { CartProvider } from './components/CartProvider.jsx'
@@ -56,6 +57,7 @@ createRoot(document.getElementById('root')).render(
               <Route path="/admin/payments" element={<ProtectedRoute><AdminPaymentSettingsPage /></ProtectedRoute>} />
               <Route path="/admin/payments/manual" element={<ProtectedRoute><AdminManualPaymentsPage /></ProtectedRoute>} />
               <Route path="/admin/insights" element={<ProtectedRoute><AdminFinancePage /></ProtectedRoute>} />
+              <Route path="/admin/vouchers" element={<ProtectedRoute><AdminVouchersPage /></ProtectedRoute>} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </BrowserRouter>

@@ -1,5 +1,5 @@
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   ArrowLeft,
   Minus,
@@ -13,6 +13,8 @@ import {
   MapPin,
   CreditCard,
   ShieldCheck,
+  Store,
+  Ticket,
   Truck,
 } from 'lucide-react'
 import { useCart } from '../components/CartContext.js'
@@ -27,6 +29,41 @@ function formatPrice(price) {
     currency: 'IDR',
     maximumFractionDigits: 0,
   }).format(price)
+}
+
+const VOUCHER_CATEGORY_LABELS = {
+  shipping: 'Potongan Ongkos Kirim',
+  product: 'Potongan Harga Produk',
+  service: 'Potongan Harga Layanan',
+  service_fee: 'Potongan Biaya Layanan',
+  all: 'Potongan Total Pesanan',
+}
+
+function resolveVoucherCategory(voucher) {
+  if (!voucher) return 'shipping'
+  if (voucher.category && VOUCHER_CATEGORY_LABELS[voucher.category]) {
+    return voucher.category
+  }
+  const matched = Object.keys(VOUCHER_CATEGORY_LABELS).find((key) =>
+    String(voucher.discount_type || '').startsWith(`${key}_`)
+  )
+  return matched || 'shipping'
+}
+
+function resolveVoucherMode(voucher) {
+  if (voucher?.discount_mode) return voucher.discount_mode
+  return String(voucher?.discount_type || '').endsWith('_fixed') ? 'fixed' : 'percent'
+}
+
+function formatVoucherBenefit(voucher) {
+  const mode = resolveVoucherMode(voucher)
+  if (mode === 'fixed') {
+    return `Potongan ${formatPrice(voucher.discount_value || 0)}`
+  }
+  const maxText = voucher.max_discount_amount
+    ? ` (Maks. ${formatPrice(voucher.max_discount_amount)})`
+    : ''
+  return `Diskon ${Number(voucher.discount_value || 0)}%${maxText}`
 }
 
 function CartPage() {
@@ -55,7 +92,13 @@ function CartPage() {
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState('')
   const [voucherCode, setVoucherCode] = useState('')
   const [myVouchers, setMyVouchers] = useState([])
+  const [availableVouchers, setAvailableVouchers] = useState([])
+  const [availableVouchersLoading, setAvailableVouchersLoading] = useState(() =>
+    Boolean(sessionStorage.getItem('tokoku_token'))
+  )
+  const [voucherSourceFilter, setVoucherSourceFilter] = useState('all')
   const [claimingVoucher, setClaimingVoucher] = useState(false)
+  const [claimingCode, setClaimingCode] = useState('')
   const [shippingQuoteState, setShippingQuoteState] = useState(null)
   const [selectedShippingRatesState, setSelectedShippingRatesState] = useState(null)
   const [selectedVoucherClaimId, setSelectedVoucherClaimId] = useState('')
@@ -187,16 +230,41 @@ function CartPage() {
     }
   }, [showToast])
 
+  const loadVouchers = useCallback(async () => {
+    if (!sessionStorage.getItem('tokoku_token')) return
+
+    const [myResult, availableResult] = await Promise.allSettled([
+      api.get('/vouchers/my'),
+      api.get('/vouchers/available'),
+    ])
+
+    if (myResult.status === 'fulfilled') {
+      setMyVouchers(myResult.value.data.vouchers || [])
+    }
+    if (availableResult.status === 'fulfilled') {
+      setAvailableVouchers(availableResult.value.data.vouchers || [])
+    }
+    setAvailableVouchersLoading(false)
+  }, [])
+
   useEffect(() => {
     if (!sessionStorage.getItem('tokoku_token')) return undefined
 
     let active = true
 
-    api.get('/vouchers/my')
-      .then(({ data }) => {
-        if (active) setMyVouchers(data.vouchers || [])
-      })
-      .catch(() => {})
+    Promise.allSettled([
+      api.get('/vouchers/my'),
+      api.get('/vouchers/available'),
+    ]).then(([myResult, availableResult]) => {
+      if (!active) return
+      if (myResult.status === 'fulfilled') {
+        setMyVouchers(myResult.value.data.vouchers || [])
+      }
+      if (availableResult.status === 'fulfilled') {
+        setAvailableVouchers(availableResult.value.data.vouchers || [])
+      }
+      setAvailableVouchersLoading(false)
+    })
 
     return () => {
       active = false
@@ -327,31 +395,33 @@ function CartPage() {
     showToast('Produk berhasil dihapus dari keranjang.', 'success')
   }
 
-  const handleClaimVoucher = async (event) => {
-    event.preventDefault()
-
+  const claimVoucherByCode = async (rawCode) => {
     if (!sessionStorage.getItem('tokoku_token')) {
-      const redirect = buySlug ? `/cart?buy=${encodeURIComponent(buySlug)}` : '/cart'
+      const redirect = buySlug ? `/cart?${searchParams.toString()}` : '/cart'
       navigate(`/auth?redirect=${encodeURIComponent(redirect)}`)
       showToast('Login terlebih dahulu untuk mengklaim voucher.', 'info')
       return
     }
 
-    const code = voucherCode.trim().toUpperCase()
+    const code = String(rawCode || '').trim().toUpperCase()
     if (!code) {
       showToast('Masukkan kode voucher terlebih dahulu.', 'info')
       return
     }
 
     setClaimingVoucher(true)
+    setClaimingCode(code)
     try {
       const { data } = await api.post('/vouchers/claim', { code })
+      const claimed = data.claim
       setMyVouchers((current) => [
-        data.claim,
-        ...current.filter((claim) => claim.id !== data.claim.id),
+        claimed,
+        ...current.filter((claim) => claim.id !== claimed.id),
       ])
+      setSelectedVoucherClaimId(String(claimed.id))
       setVoucherCode('')
-      showToast(data.message || 'Voucher berhasil diklaim.', 'success')
+      await loadVouchers()
+      showToast(data.message || `Voucher ${code} berhasil diklaim dan diterapkan.`, 'success')
     } catch (error) {
       const message =
         error.response?.data?.errors?.code?.[0] ||
@@ -360,7 +430,13 @@ function CartPage() {
       showToast(message, 'error')
     } finally {
       setClaimingVoucher(false)
+      setClaimingCode('')
     }
+  }
+
+  const handleClaimVoucher = async (event) => {
+    event.preventDefault()
+    await claimVoucherByCode(voucherCode)
   }
 
   const handleCheckout = () => {
@@ -439,9 +515,8 @@ function CartPage() {
 
     if (
       !isPropertyCheckout &&
-      checkoutProductSubtotal > 0 &&
-      selectedShippingTotal > 0 &&
-      selectedVoucherClaim
+      selectedVoucherClaim &&
+      estimatedVoucherDiscount > 0
     ) {
       checkoutPayload.voucher_claim_id = selectedVoucherClaim.id
     }
@@ -706,31 +781,157 @@ function CartPage() {
     )
   )
 
+  const evaluateVoucherForCheckout = (voucher) => {
+    if (!voucher || !voucher.is_active && voucher.is_active !== undefined) {
+      return { applicable: false, discount: 0, reason: 'Voucher tidak aktif.' }
+    }
+
+    const category = resolveVoucherCategory(voucher)
+    const mode = resolveVoucherMode(voucher)
+    const shopId = voucher.shop_id ? Number(voucher.shop_id) : null
+    const scopedItems = shopId
+      ? checkoutItems.filter((item) => Number(item.shopId) === shopId)
+      : checkoutItems
+
+    if (shopId && scopedItems.length === 0) {
+      const shopName = voucher.shop?.name || voucher.source_name || 'toko terkait'
+      return {
+        applicable: false,
+        discount: 0,
+        reason: `Khusus produk/layanan dari ${shopName}`,
+      }
+    }
+
+    const scopedProductSubtotal = scopedItems.reduce(
+      (total, item) => item.type === 'product'
+        ? total + Math.round(Number(item.price) * Number(item.quantity))
+        : total,
+      0
+    )
+    const scopedServiceSubtotal = scopedItems.reduce(
+      (total, item) => item.type === 'service'
+        ? total + Math.round(Number(item.price) * Number(item.quantity))
+        : total,
+      0
+    )
+    const scopedServiceDp = scopedItems.reduce(
+      (total, item) => item.type === 'service'
+        ? total + Math.round(
+          Number(item.price) * Number(item.quantity) * Number(item.dpPercentage ?? 100) / 100
+        )
+        : total,
+      0
+    )
+    const scopedServiceFee = Math.round(scopedProductSubtotal * 0.05)
+
+    const scopedShippingGroup = shopId
+      ? selectedShippingGroups.find((group) => Number(group.shop_id) === shopId)
+      : null
+    const scopedShipping = shopId
+      ? Number(scopedShippingGroup?.selectedOption?.shipping_fee || 0)
+      : selectedShippingTotal
+    const scopedShippingReady = !shippingNeedsCalculation || (
+      shopId ? Boolean(scopedShippingGroup?.selectedOption) : allShippingGroupsSelected
+    )
+
+    const minOrder = Number(voucher.min_order_amount || 0)
+    if (minOrder > 0 && (scopedProductSubtotal + scopedServiceSubtotal) < minOrder) {
+      return {
+        applicable: false,
+        discount: 0,
+        reason: `Min. belanja ${formatPrice(minOrder)}`,
+      }
+    }
+
+    let eligibleBase = 0
+    if (category === 'shipping') {
+      if (!shippingNeedsCalculation || scopedProductSubtotal <= 0) {
+        return { applicable: false, discount: 0, reason: 'Khusus produk dengan pengiriman fisik' }
+      }
+      if (!scopedShippingReady) {
+        return { applicable: false, discount: 0, reason: 'Pilih kurir terlebih dahulu untuk hitung potongan' }
+      }
+      eligibleBase = scopedShipping
+    } else if (category === 'product') {
+      if (scopedProductSubtotal <= 0) {
+        return { applicable: false, discount: 0, reason: 'Khusus pembelian produk' }
+      }
+      eligibleBase = scopedProductSubtotal
+    } else if (category === 'service') {
+      if (scopedServiceDp <= 0) {
+        return { applicable: false, discount: 0, reason: 'Khusus pemesanan layanan' }
+      }
+      eligibleBase = scopedServiceDp
+    } else if (category === 'service_fee') {
+      if (scopedServiceFee <= 0) {
+        return { applicable: false, discount: 0, reason: 'Tidak ada biaya layanan platform' }
+      }
+      eligibleBase = scopedServiceFee
+    } else if (category === 'all') {
+      eligibleBase = scopedProductSubtotal + scopedServiceDp + scopedServiceFee + scopedShipping
+    }
+
+    if (eligibleBase < 1) {
+      return { applicable: false, discount: 0, reason: 'Belum memenuhi syarat potongan' }
+    }
+
+    const value = Number(voucher.discount_value || 0)
+    const cap = voucher.max_discount_amount != null && Number(voucher.max_discount_amount) > 0
+      ? Math.round(Number(voucher.max_discount_amount))
+      : null
+
+    let rawDiscount = mode === 'fixed'
+      ? Math.round(value)
+      : Math.round(eligibleBase * value / 100)
+
+    if (cap !== null) {
+      rawDiscount = Math.min(rawDiscount, cap)
+    }
+
+    const preDiscountTotal = checkoutProductSubtotal + checkoutServiceDpAmount + checkoutServiceFee + selectedShippingTotal
+    let discount = Math.min(rawDiscount, eligibleBase)
+    if (preDiscountTotal > 1) {
+      discount = Math.min(discount, preDiscountTotal - 1)
+    }
+    discount = Math.max(0, discount)
+
+    if (discount < 1) {
+      return { applicable: false, discount: 0, reason: 'Tidak ada potongan untuk pesanan ini' }
+    }
+
+    return {
+      applicable: true,
+      discount,
+      category,
+      reason: '',
+    }
+  }
+
   const eligibleVoucherClaims = myVouchers.filter((claim) =>
     !claim.used_at &&
     !claim.used_order_id &&
-    claim.voucher?.is_active &&
-    claim.voucher?.discount_type === 'shipping_percent'
+    claim.voucher?.is_active
   )
 
   const selectedVoucherClaim = eligibleVoucherClaims.find(
     (claim) => String(claim.id) === String(selectedVoucherClaimId)
   )
 
-  const voucherPercentage = Number(selectedVoucherClaim?.voucher?.discount_value || 0)
-  const voucherCap = Number(selectedVoucherClaim?.voucher?.max_discount_amount || 0)
+  const selectedVoucherEvaluation = selectedVoucherClaim
+    ? evaluateVoucherForCheckout(selectedVoucherClaim.voucher)
+    : { applicable: false, discount: 0, reason: '' }
 
-  const estimatedVoucherDiscount = allShippingGroupsSelected &&
-    selectedVoucherClaim &&
-    selectedShippingTotal > 0 &&
-    voucherPercentage > 0 &&
-    voucherCap > 0
-    ? Math.min(
-      Math.round(selectedShippingTotal * voucherPercentage / 100),
-      Math.round(voucherCap),
-      selectedShippingTotal
-    )
+  const estimatedVoucherDiscount = selectedVoucherEvaluation.applicable
+    ? selectedVoucherEvaluation.discount
     : 0
+
+  const filteredAvailableVouchers = availableVouchers.filter((voucher) => {
+    if (voucherSourceFilter === 'admin') return !voucher.shop_id
+    if (voucherSourceFilter === 'shop') return Boolean(voucher.shop_id)
+    return true
+  })
+  const adminVoucherCount = availableVouchers.filter((voucher) => !voucher.shop_id).length
+  const shopVoucherCount = availableVouchers.filter((voucher) => Boolean(voucher.shop_id)).length
 
   const checkoutPaymentAmount =
     checkoutProductSubtotal +
@@ -1256,49 +1457,145 @@ function CartPage() {
 
               {!isPropertyCheckout && <section className="cart-voucher-box">
                 <form className="cart-voucher-form" onSubmit={handleClaimVoucher}>
-                  <label htmlFor="cart-voucher-code">Punya kode voucher?</label>
+                  <label htmlFor="cart-voucher-code">
+                    <Ticket size={16} /> Ticket & Kode Voucher Potongan
+                  </label>
                   <div className="cart-voucher-input-row">
                     <input
                       id="cart-voucher-code"
                       type="text"
                       value={voucherCode}
                       onChange={(event) => setVoucherCode(event.target.value.toUpperCase())}
-                      placeholder="Masukkan kode voucher"
+                      placeholder="Masukkan kode voucher atau pilih di bawah"
                       maxLength={40}
                       autoComplete="off"
                     />
                     <button type="submit" disabled={claimingVoucher}>
-                      {claimingVoucher ? 'Mengklaim...' : 'Klaim Voucher'}
+                      {claimingVoucher && !claimingCode ? 'Mengklaim...' : 'Klaim Voucher'}
                     </button>
                   </div>
-                  <p>Voucher gratis ongkir 50% khusus pengguna baru. Satu klaim per akun.</p>
+                  <p>
+                    Gunakan voucher dari Admin SiToko atau Toko untuk memotong ongkir, biaya layanan, maupun harga produk/layanan secara otomatis.
+                  </p>
                 </form>
 
-                {myVouchers.length > 0 && (
-                  <div className="cart-voucher-list">
-                    <strong>Voucher saya</strong>
-                    {myVouchers.map((claim) => (
-                      <div className="cart-voucher-item" key={claim.id}>
-                        <div>
-                          <b>{claim.voucher?.code}</b>
-                          <span>{claim.voucher?.name}</span>
-                        </div>
-                        <small>
-                          {claim.used_at
-                            ? 'Sudah digunakan'
-                            : claim.used_order_id
-                              ? 'Terikat pada pesanan'
-                              : 'Siap digunakan'}
-                        </small>
-                      </div>
-                    ))}
+                <div className="cart-voucher-browser">
+                  <div className="cart-voucher-browser-header">
+                    <strong>Voucher tersedia</strong>
+                    <div className="cart-voucher-tabs" role="tablist" aria-label="Filter sumber voucher">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={voucherSourceFilter === 'all'}
+                        className={voucherSourceFilter === 'all' ? 'active' : ''}
+                        onClick={() => setVoucherSourceFilter('all')}
+                      >
+                        Semua ({availableVouchers.length})
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={voucherSourceFilter === 'admin'}
+                        className={voucherSourceFilter === 'admin' ? 'active' : ''}
+                        onClick={() => setVoucherSourceFilter('admin')}
+                      >
+                        Admin SiToko ({adminVoucherCount})
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={voucherSourceFilter === 'shop'}
+                        className={voucherSourceFilter === 'shop' ? 'active' : ''}
+                        onClick={() => setVoucherSourceFilter('shop')}
+                      >
+                        Toko ({shopVoucherCount})
+                      </button>
+                    </div>
                   </div>
-                )}
+
+                  {availableVouchersLoading ? (
+                    <p className="cart-voucher-empty">Memuat daftar voucher tersedia...</p>
+                  ) : filteredAvailableVouchers.length === 0 ? (
+                    <p className="cart-voucher-empty">
+                      Belum ada voucher aktif yang tersedia pada filter ini.
+                    </p>
+                  ) : (
+                    <div className="cart-voucher-ticket-list">
+                      {filteredAvailableVouchers.map((voucher) => {
+                        const myClaim = myVouchers.find((claim) => claim.voucher_id === voucher.id) || voucher.claim
+                        const isUsed = Boolean(myClaim?.used_at || myClaim?.used_order_id)
+                        const isSelected = Boolean(myClaim && String(myClaim.id) === String(selectedVoucherClaimId))
+                        const evaluation = evaluateVoucherForCheckout(voucher)
+                        const categoryLabel = voucher.category_label || VOUCHER_CATEGORY_LABELS[resolveVoucherCategory(voucher)]
+
+                        return (
+                          <div className={`cart-voucher-ticket${isSelected ? ' selected' : ''}`} key={voucher.id}>
+                            <div className="cart-voucher-ticket-top">
+                              <span className={`cart-voucher-source ${voucher.shop_id ? 'shop' : 'admin'}`}>
+                                {voucher.shop_id ? <Store size={11} /> : <ShieldCheck size={11} />}
+                                {voucher.source_name || (voucher.shop?.name ? voucher.shop.name : 'Admin SiToko')}
+                              </span>
+                              <span className="cart-voucher-category-pill">{categoryLabel}</span>
+                            </div>
+
+                            <div className="cart-voucher-ticket-body">
+                              <div>
+                                <div className="cart-voucher-ticket-title">
+                                  <b>{voucher.code}</b>
+                                  <span>{voucher.name}</span>
+                                </div>
+                                <small className="cart-voucher-benefit">
+                                  {formatVoucherBenefit(voucher)}
+                                  {Number(voucher.min_order_amount) > 0
+                                    ? ` · Min. belanja ${formatPrice(voucher.min_order_amount)}`
+                                    : ''}
+                                </small>
+                                {voucher.new_user_blocked && !myClaim && (
+                                  <small className="cart-voucher-reason">Khusus pengguna baru yang belum pernah bayar</small>
+                                )}
+                                {!voucher.new_user_blocked && evaluation.applicable ? (
+                                  <small className="cart-voucher-saving">
+                                    Hemat otomatis -{formatPrice(evaluation.discount)}
+                                  </small>
+                                ) : !voucher.new_user_blocked && evaluation.reason ? (
+                                  <small className="cart-voucher-reason">{evaluation.reason}</small>
+                                ) : null}
+                              </div>
+
+                              <div className="cart-voucher-ticket-action">
+                                {isUsed ? (
+                                  <span className="cart-voucher-used-pill">Sudah dipakai</span>
+                                ) : myClaim ? (
+                                  <button
+                                    type="button"
+                                    className={`cart-voucher-apply-btn${isSelected ? ' active' : ''}`}
+                                    onClick={() => setSelectedVoucherClaimId(isSelected ? '' : String(myClaim.id))}
+                                  >
+                                    {isSelected ? 'Dipakai ✓' : 'Pakai'}
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="cart-voucher-apply-btn"
+                                    disabled={claimingVoucher || voucher.new_user_blocked}
+                                    onClick={() => claimVoucherByCode(voucher.code)}
+                                  >
+                                    {claimingCode === voucher.code ? 'Mengklaim...' : 'Klaim & Pakai'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
 
                 {eligibleVoucherClaims.length > 0 && (
                   <div className="cart-voucher-select">
                     <label htmlFor="cart-selected-voucher">
-                      Gunakan voucher ongkir
+                      Voucher diklaim yang digunakan
                     </label>
                     <select
                       id="cart-selected-voucher"
@@ -1306,15 +1603,22 @@ function CartPage() {
                       onChange={(event) => setSelectedVoucherClaimId(event.target.value)}
                     >
                       <option value="">Tidak menggunakan voucher</option>
-                      {eligibleVoucherClaims.map((claim) => (
-                        <option key={claim.id} value={claim.id}>
-                          {claim.voucher.code} · Diskon {Number(claim.voucher.discount_value)}%
-                          {claim.voucher.max_discount_amount
-                            ? ` · Maks. ${formatPrice(claim.voucher.max_discount_amount)}`
-                            : ''}
-                        </option>
-                      ))}
+                      {eligibleVoucherClaims.map((claim) => {
+                        const evalResult = evaluateVoucherForCheckout(claim.voucher)
+                        const sourceText = claim.voucher?.shop?.name ? `Toko: ${claim.voucher.shop.name}` : 'Admin SiToko'
+                        return (
+                          <option key={claim.id} value={claim.id}>
+                            {claim.voucher.code} ({sourceText}) · {formatVoucherBenefit(claim.voucher)}
+                            {evalResult.applicable ? ` · Hemat ${formatPrice(evalResult.discount)}` : ''}
+                          </option>
+                        )
+                      })}
                     </select>
+                    {selectedVoucherClaim && !selectedVoucherEvaluation.applicable && selectedVoucherEvaluation.reason && (
+                      <small className="cart-voucher-reason">
+                        Voucher {selectedVoucherClaim.voucher?.code}: {selectedVoucherEvaluation.reason}
+                      </small>
+                    )}
                   </div>
                 )}
               </section>}
@@ -1524,12 +1828,6 @@ function CartPage() {
                     </div>
                   )}
 
-                  {estimatedVoucherDiscount > 0 && (
-                    <div className="cart-summary-row">
-                      <span>Diskon ongkir</span>
-                      <strong>-{formatPrice(estimatedVoucherDiscount)}</strong>
-                    </div>
-                  )}
                   <div className="cart-summary-row">
                     <span>Pajak</span>
                     <strong>{formatPrice(0)}</strong>
@@ -1537,9 +1835,18 @@ function CartPage() {
                 </>
               )}
 
+              {!isPropertyCheckout && estimatedVoucherDiscount > 0 && selectedVoucherClaim && (
+                <div className="cart-summary-row cart-summary-discount">
+                  <span>
+                    {VOUCHER_CATEGORY_LABELS[selectedVoucherEvaluation.category] || 'Potongan Voucher'} ({selectedVoucherClaim.voucher?.code})
+                  </span>
+                  <strong>-{formatPrice(estimatedVoucherDiscount)}</strong>
+                </div>
+              )}
+
               {!isPropertyCheckout && <div className="cart-summary-note">
                 <PackageCheck size={18} />
-                Ongkir dihitung otomatis dari berat produk dan jarak pengiriman menggunakan kurir manual (JNE, JNT, atau TIKI). Penjual memproses pengiriman manual dan memperbarui nomor resi. Pajak saat ini Rp0 karena tarif pajak belum dikonfigurasi.
+                Ongkir dihitung otomatis dari berat produk dan jarak pengiriman menggunakan kurir manual (JNE, JNT, atau TIKI). Voucher potongan yang dipilih langsung memotong biaya atau harga produk/layanan secara otomatis. Pajak saat ini Rp0 karena tarif pajak belum dikonfigurasi.
               </div>}
 
               <div className="cart-summary-total">

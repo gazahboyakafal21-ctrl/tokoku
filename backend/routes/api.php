@@ -26,6 +26,7 @@ use App\Http\Controllers\Api\RegionController;
 use App\Http\Controllers\Api\RegistrationController;
 use App\Http\Controllers\Api\SellerDashboardController;
 use App\Http\Controllers\Api\SellerListingController;
+use App\Http\Controllers\Api\SellerVoucherController;
 use App\Http\Controllers\Api\ServiceOrderController;
 use App\Http\Controllers\Api\ShippingQuoteController;
 use App\Http\Controllers\Api\ShopController;
@@ -98,6 +99,8 @@ Route::middleware(['auth:sanctum', 'account.active'])->group(function () {
         Route::post('/vouchers', [AdminVoucherController::class, 'store'])->middleware('throttle:10,1');
         Route::put('/vouchers/{voucherId}', [AdminVoucherController::class, 'update'])
             ->whereNumber('voucherId');
+        Route::delete('/vouchers/{voucherId}', [AdminVoucherController::class, 'destroy'])
+            ->whereNumber('voucherId');
 
         Route::get('/manual-transfers/account', [ManualTransferController::class, 'adminAccount']);
         Route::put('/manual-transfers/account', [ManualTransferController::class, 'updateAccount']);
@@ -152,6 +155,7 @@ Route::middleware(['auth:sanctum', 'account.active'])->group(function () {
         ->middleware('throttle:3,1');
     Route::get('/seller/listings/categories', [SellerListingController::class, 'categories']);
     Route::get('/seller/listings', [SellerListingController::class, 'index']);
+    Route::get('/seller/vouchers', [SellerVoucherController::class, 'index']);
     Route::get('/seller/orders', [OrderController::class, 'sellerOrders']);
     Route::get('/seller/property-surveys', [PropertySurveyController::class, 'indexForSeller']);
     Route::put('/seller/property-surveys/{surveyId}', [PropertySurveyController::class, 'updateForSeller']);
@@ -171,6 +175,9 @@ Route::middleware(['auth:sanctum', 'account.active'])->group(function () {
         Route::delete('/seller/listings/{listingId}', [SellerListingController::class, 'destroy']);
         Route::delete('/seller/orders/{sellerOrderId}', [OrderController::class, 'hideSellerOrder']);
         Route::put('/seller/orders/{sellerOrderId}/status', [OrderController::class, 'updateSellerStatus']);
+        Route::post('/seller/vouchers', [SellerVoucherController::class, 'store'])->middleware('throttle:10,1');
+        Route::put('/seller/vouchers/{voucherId}', [SellerVoucherController::class, 'update'])
+            ->whereNumber('voucherId');
     });
 
     Route::get('/cart', [CartController::class, 'index']);
@@ -185,8 +192,9 @@ Route::middleware(['auth:sanctum', 'account.active'])->group(function () {
     Route::delete('/addresses/{addressId}', [AddressController::class, 'destroy']);
     Route::get('/orders', [OrderController::class, 'index']);
     Route::get('/orders/{orderId}', [OrderController::class, 'show']);
+    Route::get('/vouchers/available', [VoucherController::class, 'available']);
     Route::get('/vouchers/my', [VoucherController::class, 'index']);
-    Route::post('/vouchers/claim', [VoucherController::class, 'claim'])->middleware('throttle:5,1');
+    Route::post('/vouchers/claim', [VoucherController::class, 'claim'])->middleware('throttle:10,1');
     Route::post('/shipping/quotes', [ShippingQuoteController::class, 'quote'])->middleware('throttle:20,1');
     Route::post('/orders/checkout', [OrderController::class, 'checkout']);
     Route::post('/orders/{orderId}/cancel', [OrderController::class, 'cancel']);

@@ -6,6 +6,7 @@ function mapCartItems(items = []) {
   return items.map((item) => ({
     id: item.id,
     listingId: item.listing_id,
+    shopId: item.listing.shop_id ?? item.listing.shop?.id ?? null,
     cartItemId: item.id,
     variantId: item.variant_id,
     variant: item.variant?.attributes || null,

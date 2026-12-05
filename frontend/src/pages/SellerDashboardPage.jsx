@@ -15,6 +15,7 @@ import {
 import api from '../lib/api'
 import { sendSellerHeartbeat } from '../lib/sellerHeartbeat'
 import SellerInventoryPanel from '../components/SellerInventoryPanel.jsx'
+import SellerVoucherPanel from '../components/SellerVoucherPanel.jsx'
 import './SellerPages.css'
 
 const formatInsightCurrency = (value) => (
@@ -984,6 +985,8 @@ function SellerDashboardPage() {
                 </div>
               </div>
             )}
+
+            <SellerVoucherPanel shop={shop} disabled={isShopSuspended} />
 
             <SellerInventoryPanel shop={shop} />
               </>

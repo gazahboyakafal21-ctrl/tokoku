@@ -10,15 +10,20 @@ use Illuminate\Validation\ValidationException;
 class CheckoutVoucherResolver
 {
     /**
-     * Validasi klaim milik pembeli dan hitung diskon ongkir.
+     * Validasi klaim milik pembeli dan hitung diskon voucher (ongkir, produk, layanan, biaya layanan, atau total).
      * Panggil hanya di dalam DB::transaction().
+     *
+     * @param  array<string, mixed>  $context
      */
     public function resolve(
         int $claimId,
         int $userId,
-        int $shippingTotal
+        int $shippingTotal,
+        array $context = []
     ): array {
-        if ($shippingTotal < 1) {
+        $hasOrderContext = $context !== [];
+
+        if (! $hasOrderContext && $shippingTotal < 1) {
             $this->invalid('voucher_claim_id', 'Voucher hanya dapat digunakan jika ada ongkos kirim.');
         }
 
@@ -27,7 +32,7 @@ class CheckoutVoucherResolver
             ->where('user_id', $userId)
             ->first();
 
-        if (!$claimPreview) {
+        if (! $claimPreview) {
             $this->invalid('voucher_claim_id', 'Klaim voucher tidak ditemukan.');
         }
 
@@ -43,7 +48,7 @@ class CheckoutVoucherResolver
             ->lockForUpdate()
             ->first();
 
-        if (!$voucher || !$claim || (int) $claim->voucher_id !== (int) $voucher->id) {
+        if (! $voucher || ! $claim || (int) $claim->voucher_id !== (int) $voucher->id) {
             $this->invalid('voucher_claim_id', 'Klaim voucher tidak valid.');
         }
 
@@ -51,10 +56,14 @@ class CheckoutVoucherResolver
             $this->invalid('voucher_claim_id', 'Voucher sudah digunakan atau sedang terikat pada pesanan lain.');
         }
 
-        if (
-            !$voucher->is_active
-            || $voucher->discount_type !== 'shipping_percent'
-        ) {
+        if (! $voucher->is_active) {
+            $this->invalid('voucher_claim_id', 'Voucher tidak aktif.');
+        }
+
+        $category = $voucher->resolvedCategory();
+        $mode = $voucher->resolvedMode();
+
+        if (! $hasOrderContext && $category !== 'shipping') {
             $this->invalid('voucher_claim_id', 'Voucher tidak aktif atau bukan voucher ongkos kirim.');
         }
 
@@ -76,39 +85,163 @@ class CheckoutVoucherResolver
             $this->invalid('voucher_claim_id', 'Voucher ini hanya berlaku untuk pengguna yang belum pernah menyelesaikan pembayaran.');
         }
 
-        $percentage = (float) $voucher->discount_value;
-        $cap = $voucher->max_discount_amount;
+        $eligibleBase = $shippingTotal;
+        $orderPreDiscountPayment = null;
 
-        if (
-            $percentage <= 0
-            || $percentage > 100
-            || $cap === null
-            || (float) $cap <= 0
-        ) {
-            $this->invalid('voucher_claim_id', 'Konfigurasi batas diskon voucher belum valid.');
+        if ($hasOrderContext) {
+            $items = collect($context['items'] ?? []);
+            $shippingByShop = $context['shipping_by_shop'] ?? [];
+            $checkoutType = $context['checkout_type'] ?? null;
+
+            $scopedItems = $voucher->shop_id !== null
+                ? $items->filter(fn ($item) => (int) ($item->listing?->shop_id) === (int) $voucher->shop_id)->values()
+                : $items;
+
+            if ($voucher->shop_id !== null && $scopedItems->isEmpty()) {
+                $shopName = $voucher->shop?->name ?? 'toko terkait';
+                $this->invalid('voucher_claim_id', 'Voucher dari '.$shopName.' hanya berlaku untuk item dari toko tersebut.');
+            }
+
+            $totals = $this->summarizeItems($items, $shippingTotal, $checkoutType);
+            $scopedTotals = $voucher->shop_id !== null
+                ? $this->summarizeItems(
+                    $scopedItems,
+                    (int) ($shippingByShop[(int) $voucher->shop_id]['shipping_fee'] ?? 0),
+                    $checkoutType
+                )
+                : $totals;
+
+            $minOrder = (float) ($voucher->min_order_amount ?? 0);
+            if ($minOrder > 0 && $scopedTotals['items_subtotal'] < $minOrder) {
+                $formatted = 'Rp'.number_format((int) round($minOrder), 0, ',', '.');
+                $this->invalid('voucher_claim_id', 'Minimal belanja untuk voucher ini adalah '.$formatted.'.');
+            }
+
+            $eligibleBase = match ($category) {
+                'shipping' => $scopedTotals['shipping_total'],
+                'product' => $scopedTotals['product_subtotal'],
+                'service' => $scopedTotals['service_dp_total'],
+                'service_fee' => $scopedTotals['service_fee_total'],
+                'all' => $scopedTotals['payment_base'],
+                default => 0,
+            };
+
+            if ($eligibleBase < 1) {
+                $reason = match ($category) {
+                    'shipping' => 'Voucher hanya dapat digunakan jika ada ongkos kirim.',
+                    'product' => 'Voucher potongan harga produk hanya berlaku untuk pembelian produk.',
+                    'service' => 'Voucher potongan layanan hanya berlaku untuk pemesanan layanan.',
+                    'service_fee' => 'Voucher potongan biaya layanan hanya berlaku jika terdapat biaya layanan.',
+                    default => 'Voucher ini tidak berlaku untuk rincian pesananmu saat ini.',
+                };
+                $this->invalid('voucher_claim_id', $reason);
+            }
+
+            $orderPreDiscountPayment = $totals['payment_base'];
         }
 
-        $percentageDiscount = (int) round(
-            $shippingTotal * $percentage / 100,
-            0,
-            PHP_ROUND_HALF_UP
-        );
+        if ($mode === 'fixed') {
+            $fixedAmount = (int) round((float) $voucher->discount_value, 0, PHP_ROUND_HALF_UP);
+            if ($fixedAmount <= 0) {
+                $this->invalid('voucher_claim_id', 'Konfigurasi nilai potongan voucher belum valid.');
+            }
 
-        $discount = min(
-            $percentageDiscount,
-            (int) round((float) $cap, 0, PHP_ROUND_HALF_UP),
-            $shippingTotal
-        );
+            $cap = $voucher->max_discount_amount !== null && (float) $voucher->max_discount_amount > 0
+                ? (int) round((float) $voucher->max_discount_amount, 0, PHP_ROUND_HALF_UP)
+                : $fixedAmount;
+
+            $discount = min($fixedAmount, $cap, $eligibleBase);
+        } else {
+            $percentage = (float) $voucher->discount_value;
+            $cap = $voucher->max_discount_amount;
+
+            if (
+                $percentage <= 0
+                || $percentage > 100
+                || $cap === null
+                || (float) $cap <= 0
+            ) {
+                $this->invalid('voucher_claim_id', 'Konfigurasi batas diskon voucher belum valid.');
+            }
+
+            $percentageDiscount = (int) round(
+                $eligibleBase * $percentage / 100,
+                0,
+                PHP_ROUND_HALF_UP
+            );
+
+            $discount = min(
+                $percentageDiscount,
+                (int) round((float) $cap, 0, PHP_ROUND_HALF_UP),
+                $eligibleBase
+            );
+        }
+
+        if ($orderPreDiscountPayment !== null && $orderPreDiscountPayment > 1) {
+            $discount = min($discount, $orderPreDiscountPayment - 1);
+        }
 
         if ($discount < 1) {
-            $this->invalid('voucher_claim_id', 'Voucher tidak menghasilkan diskon pada ongkos kirim ini.');
+            $this->invalid('voucher_claim_id', 'Voucher tidak menghasilkan diskon pada pesanan ini.');
         }
 
         return [
             'claim' => $claim,
             'code' => $voucher->code,
+            'category' => $category,
+            'shop_id' => $voucher->shop_id,
             'shipping_amount' => $shippingTotal,
             'discount_amount' => $discount,
+        ];
+    }
+
+    /**
+     * @return array{
+     *     product_subtotal: int,
+     *     service_subtotal: int,
+     *     items_subtotal: int,
+     *     service_dp_total: int,
+     *     service_fee_total: int,
+     *     shipping_total: int,
+     *     payment_base: int
+     * }
+     */
+    private function summarizeItems($items, int $shippingTotal, ?string $checkoutType): array
+    {
+        $productSubtotal = 0;
+        $serviceSubtotal = 0;
+        $serviceDpTotal = 0;
+
+        foreach ($items as $item) {
+            $listing = $item->listing ?? null;
+            $quantity = (int) ($item->quantity ?? 0);
+            if (! $listing || $quantity < 1) {
+                continue;
+            }
+
+            $lineSubtotal = (int) round((float) $listing->price * $quantity, 0, PHP_ROUND_HALF_UP);
+
+            if ($listing->type === 'product') {
+                $productSubtotal += $lineSubtotal;
+            } elseif ($listing->type === 'service') {
+                $serviceSubtotal += $lineSubtotal;
+                $dpPercentage = (float) ($listing->serviceDetail?->dp_percentage ?? 100);
+                $serviceDpTotal += (int) round($lineSubtotal * $dpPercentage / 100, 0, PHP_ROUND_HALF_UP);
+            }
+        }
+
+        $serviceFeeTotal = $checkoutType === 'property_booking_fee'
+            ? 0
+            : (int) round($productSubtotal * CheckoutPriceCalculator::SERVICE_FEE_RATE / 100, 0, PHP_ROUND_HALF_UP);
+
+        return [
+            'product_subtotal' => $productSubtotal,
+            'service_subtotal' => $serviceSubtotal,
+            'items_subtotal' => $productSubtotal + $serviceSubtotal,
+            'service_dp_total' => $serviceDpTotal,
+            'service_fee_total' => $serviceFeeTotal,
+            'shipping_total' => $shippingTotal,
+            'payment_base' => $productSubtotal + $serviceDpTotal + $serviceFeeTotal + $shippingTotal,
         ];
     }
 
@@ -131,7 +264,7 @@ class CheckoutVoucherResolver
             ->lockForUpdate()
             ->first();
 
-        if ($claim && !$claim->used_at) {
+        if ($claim && ! $claim->used_at) {
             $claim->update(['used_at' => now()]);
         }
     }

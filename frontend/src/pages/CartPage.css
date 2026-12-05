@@ -842,7 +842,9 @@
 }
 
 .cart-voucher-form label {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 7px;
   margin-bottom: 9px;
   color: #263247;
   font-size: 13px;
@@ -927,6 +929,199 @@
 .cart-voucher-item small {
   color: #748096;
   font-size: 11px;
+}
+
+.cart-voucher-browser {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 13px;
+  border-top: 1px solid #edf0f5;
+}
+
+.cart-voucher-browser-header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cart-voucher-browser-header > strong {
+  color: #263247;
+  font-size: 12.5px;
+}
+
+.cart-voucher-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cart-voucher-tabs button {
+  padding: 6px 10px;
+  border: 1px solid #dde3ee;
+  border-radius: 999px;
+  background: #f8fafd;
+  color: #4f5d75;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cart-voucher-tabs button.active {
+  border-color: #263d75;
+  background: #edf2ff;
+  color: #263d75;
+}
+
+.cart-voucher-ticket-list {
+  display: grid;
+  gap: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.cart-voucher-ticket {
+  display: grid;
+  gap: 7px;
+  padding: 10px 11px;
+  border: 1px solid #e2e7f0;
+  border-radius: 10px;
+  background: #fbfcff;
+}
+
+.cart-voucher-ticket.selected {
+  border-color: #2563eb;
+  background: #eff6ff;
+}
+
+.cart-voucher-ticket-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cart-voucher-source,
+.cart-voucher-category-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.cart-voucher-source.admin {
+  background: #ecfeff;
+  color: #0e7490;
+}
+
+.cart-voucher-source.shop {
+  background: #f0fdf4;
+  color: #15803d;
+}
+
+.cart-voucher-category-pill {
+  background: #edf2ff;
+  color: #285bd3;
+}
+
+.cart-voucher-ticket-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cart-voucher-ticket-body > div:first-child {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.cart-voucher-ticket-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cart-voucher-ticket-title b {
+  color: #172033;
+  font-size: 12px;
+}
+
+.cart-voucher-ticket-title span {
+  color: #46546d;
+  font-size: 11.5px;
+}
+
+.cart-voucher-benefit {
+  color: #263d75;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.cart-voucher-saving {
+  color: #15803d;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.cart-voucher-reason {
+  color: #b45309;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.cart-voucher-empty {
+  margin: 0;
+  color: #748096;
+  font-size: 11.5px;
+}
+
+.cart-voucher-apply-btn {
+  padding: 7px 11px;
+  border: 1px solid #263d75;
+  border-radius: 8px;
+  background: #fff;
+  color: #263d75;
+  font-size: 11px;
+  font-weight: 750;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cart-voucher-apply-btn.active {
+  background: #263d75;
+  color: #fff;
+}
+
+.cart-voucher-apply-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.cart-voucher-used-pill {
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #64748b;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.cart-voucher-select {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #edf0f5;
+}
+
+.cart-summary-discount strong {
+  color: #15803d;
 }
 
 

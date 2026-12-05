@@ -532,17 +532,24 @@ class OrderController extends Controller
                 $voucherReservation = $voucherResolver->resolve(
                     (int) $validated['voucher_claim_id'],
                     (int) $request->user()->id,
-                    (int) $shippingBreakdown['shipping_total']
+                    (int) $shippingBreakdown['shipping_total'],
+                    [
+                        'items' => $items,
+                        'shipping_by_shop' => $shippingBreakdown['by_shop'] ?? [],
+                        'checkout_type' => $checkoutType,
+                    ]
                 );
             }
 
             $discountTotal = (int) ($voucherReservation['discount_amount'] ?? 0);
+            $allowOrderDiscount = ($voucherReservation['category'] ?? 'shipping') !== 'shipping';
 
             $priceBreakdown = $priceCalculator->calculate(
                 $items,
                 (int) $shippingBreakdown['shipping_total'],
                 0,
-                $discountTotal
+                $discountTotal,
+                $allowOrderDiscount
             );
             if ($checkoutType === 'property_booking_fee') {
                 $priceBreakdown['service_fee_rate'] = 0;
@@ -607,6 +614,9 @@ class OrderController extends Controller
                     PHP_ROUND_HALF_UP
                 ));
                 $sellerShipping = $shippingBreakdown['by_shop'][(int) $shopId] ?? null;
+                $shopVoucherDiscount = ((int) ($voucherReservation['shop_id'] ?? 0) === (int) $shopId)
+                    ? $discountTotal
+                    : 0;
 
                 $sellerOrder = SellerOrder::create([
                     'order_id' => $order->id,
@@ -617,7 +627,7 @@ class OrderController extends Controller
                     'subtotal' => $shopSubtotal,
                     'shipping_fee' => $sellerShipping['shipping_fee'] ?? 0,
                     'shipping_details' => $sellerShipping['shipping_details'] ?? null,
-                    'discount_amount' => 0,
+                    'discount_amount' => $shopVoucherDiscount,
                     'total_amount' => $shopSubtotal,
                     'status' => 'pending',
                 ]);

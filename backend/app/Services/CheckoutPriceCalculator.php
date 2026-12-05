@@ -13,13 +13,14 @@ class CheckoutPriceCalculator
         Collection $items,
         int $shippingTotal = 0,
         int $taxTotal = 0,
-        int $discountTotal = 0
+        int $discountTotal = 0,
+        bool $allowOrderDiscount = false
     ): array {
         if (
             $shippingTotal < 0
             || $taxTotal < 0
             || $discountTotal < 0
-            || $discountTotal > $shippingTotal
+            || (! $allowOrderDiscount && $discountTotal > $shippingTotal)
         ) {
             throw new InvalidArgumentException(
                 'Ongkir dan pajak tidak boleh negatif, dan diskon tidak boleh melebihi ongkir.'
@@ -34,7 +35,7 @@ class CheckoutPriceCalculator
             $listing = $item->listing ?? null;
             $quantity = (int) ($item->quantity ?? 0);
 
-            if (!$listing || $quantity < 1) {
+            if (! $listing || $quantity < 1) {
                 throw new InvalidArgumentException('Item checkout tidak valid.');
             }
 
@@ -46,6 +47,7 @@ class CheckoutPriceCalculator
 
             if ($listing->type === 'product') {
                 $productSubtotal += $lineSubtotal;
+
                 continue;
             }
 

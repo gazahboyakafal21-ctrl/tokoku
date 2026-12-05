@@ -1,0 +1,417 @@
+.voucher-admin-page {
+  min-height: 100vh;
+  padding: 25px 22px 60px;
+  background: #f6f8fc;
+  color: #172033;
+}
+
+.voucher-admin-top,
+.voucher-admin-content {
+  width: min(100%, 1040px);
+  margin: 0 auto;
+}
+
+.voucher-admin-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 34px;
+}
+
+.voucher-admin-top a,
+.voucher-admin-top strong {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.voucher-admin-top a {
+  color: #64718a;
+}
+
+.voucher-admin-top strong {
+  color: #285bd3;
+  font-size: 17px;
+}
+
+.voucher-admin-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 22px;
+}
+
+.voucher-admin-heading span,
+.voucher-form-header span {
+  color: #5474c7;
+  font-size: 10px;
+  font-weight: 850;
+  letter-spacing: 1.4px;
+}
+
+.voucher-admin-heading h1 {
+  margin: 7px 0;
+  font-size: clamp(23px, 4vw, 32px);
+}
+
+.voucher-admin-heading p {
+  margin: 0;
+  max-width: 680px;
+  color: #667389;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.voucher-admin-heading-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.voucher-refresh-btn,
+.voucher-primary-btn,
+.voucher-secondary-btn,
+.voucher-card-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 10px 15px;
+  border: 1px solid #d9e1ee;
+  border-radius: 10px;
+  background: #fff;
+  color: #42526e;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.voucher-primary-btn {
+  border-color: #285bd3;
+  background: #285bd3;
+  color: #fff;
+}
+
+.voucher-card-actions button.danger {
+  border-color: #fecaca;
+  color: #b91c1c;
+  background: #fef2f2;
+}
+
+.voucher-primary-btn:disabled,
+.voucher-refresh-btn:disabled,
+.voucher-card-actions button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.voucher-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.voucher-stat-card {
+  padding: 15px 17px;
+  border: 1px solid #e6ebf4;
+  border-radius: 12px;
+  background: #fff;
+  display: grid;
+  gap: 4px;
+}
+
+.voucher-stat-card small {
+  color: #6f7c91;
+  font-size: 12px;
+}
+
+.voucher-stat-card strong {
+  font-size: 22px;
+  color: #172033;
+}
+
+.voucher-notice,
+.voucher-error {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 12px 15px;
+  margin-bottom: 18px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.voucher-notice {
+  background: #eaf8ef;
+  color: #247a46;
+}
+
+.voucher-error {
+  background: #fff0f0;
+  color: #b33b45;
+}
+
+.voucher-form-card,
+.voucher-list-section {
+  padding: 22px;
+  margin-bottom: 22px;
+  border: 1px solid #e8edf4;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 7px 25px rgba(25, 42, 80, 0.035);
+}
+
+.voucher-form-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.voucher-form-header h2 {
+  margin: 4px 0 0;
+  font-size: 18px;
+}
+
+.voucher-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.voucher-form-grid > label {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+}
+
+.voucher-form-grid > label > span {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #324059;
+}
+
+.voucher-form-grid > label > small {
+  font-size: 11.5px;
+  color: #707e94;
+}
+
+.voucher-form-grid input,
+.voucher-form-grid select,
+.voucher-form-grid textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #d5deec;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 13.5px;
+  color: #172033;
+  background: #fff;
+}
+
+.voucher-form-full {
+  grid-column: 1 / -1;
+}
+
+.voucher-checkboxes {
+  display: grid;
+  gap: 9px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #e7ecf4;
+}
+
+.voucher-check-label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+  color: #2c384f;
+  cursor: pointer;
+}
+
+.voucher-check-label input {
+  width: 16px;
+  height: 16px;
+}
+
+.voucher-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.voucher-filters-bar {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.voucher-category-pills {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.voucher-category-pills button {
+  padding: 8px 13px;
+  border: 1px solid #dde4f0;
+  border-radius: 999px;
+  background: #f8fafd;
+  color: #4d5c75;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.voucher-category-pills button.active {
+  border-color: #285bd3;
+  background: #edf2ff;
+  color: #244db2;
+}
+
+.voucher-secondary-filters {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.voucher-secondary-filters select,
+.voucher-secondary-filters input {
+  min-height: 38px;
+  padding: 7px 12px;
+  border: 1px solid #d5deec;
+  border-radius: 9px;
+  font-size: 13px;
+  background: #fff;
+}
+
+.voucher-secondary-filters input {
+  flex: 1 1 220px;
+}
+
+.voucher-cards-list {
+  display: grid;
+  gap: 12px;
+}
+
+.voucher-admin-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 16px 18px;
+  border: 1px solid #e6ecf5;
+  border-radius: 12px;
+  background: #fbfcff;
+}
+
+.voucher-card-main {
+  display: grid;
+  gap: 7px;
+}
+
+.voucher-card-badges {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.voucher-code-badge,
+.voucher-cat-badge,
+.voucher-source-badge,
+.voucher-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 750;
+}
+
+.voucher-code-badge {
+  background: #172033;
+  color: #fff;
+  letter-spacing: 0.4px;
+}
+
+.voucher-cat-badge {
+  background: #edf2ff;
+  color: #285bd3;
+}
+
+.voucher-source-badge.admin {
+  background: #ecfeff;
+  color: #0e7490;
+}
+
+.voucher-source-badge.shop {
+  background: #f0fdf4;
+  color: #15803d;
+}
+
+.voucher-status-pill.active {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.voucher-status-pill.inactive {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.voucher-card-main h3 {
+  margin: 2px 0 0;
+  font-size: 16px;
+}
+
+.voucher-card-desc {
+  margin: 0;
+  font-size: 13px;
+  color: #5b687f;
+}
+
+.voucher-card-meta {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: #4e5d75;
+}
+
+.voucher-card-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.voucher-empty-state {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 28px;
+  color: #6b778d;
+  text-align: center;
+}
+
+@media (max-width: 768px) {
+  .voucher-stats-grid,
+  .voucher-form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .voucher-admin-card {
+    flex-direction: column;
+  }
+}

@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   ShoppingCart,
   Store,
+  Ticket,
   UserRound,
 } from 'lucide-react'
 import { useCart } from './CartContext.js'
@@ -195,6 +196,7 @@ export default function MarketplaceHeader() {
                 <Link className="sell-link" to="/admin/insights"><ShieldCheck size={16} /> Insight & Payout</Link>
                 <Link className="sell-link" to="/admin/moderation"><ShieldCheck size={16} /> Moderasi</Link>
                 <Link className="sell-link" to="/admin/payments"><CreditCard size={16} /> Pembayaran</Link>
+                <Link className="sell-link" to="/admin/vouchers"><Ticket size={16} /> Voucher</Link>
               </>
             )}
             <Link className="sell-link" to="/seller/start"><Store size={16} /> Mulai Berjualan</Link>
