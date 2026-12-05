@@ -7,7 +7,11 @@ export default function MessagePhoto({ src, alt }) {
   useEffect(() => {
     let active = true
     let objectUrl = ''
-    api.get(src, { responseType: 'blob' })
+    const baseUrl = (api.defaults.baseURL || '').replace(/\/+$/, '')
+    const requestUrl = baseUrl.endsWith('/api') && src.startsWith('/api/')
+      ? src.slice(4)
+      : src
+    api.get(requestUrl, { responseType: 'blob' })
       .then(({ data }) => {
         if (!active) return
         objectUrl = URL.createObjectURL(data)
