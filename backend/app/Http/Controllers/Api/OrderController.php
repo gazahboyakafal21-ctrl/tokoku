@@ -22,6 +22,7 @@ use App\Models\Shop;
 use App\Services\CheckoutPriceCalculator;
 use App\Services\CheckoutShippingResolver;
 use App\Services\CheckoutVoucherResolver;
+use App\Services\ManualShippingRateService;
 use App\Services\MidtransService;
 use App\Services\SellerWalletService;
 use App\Services\ServiceOrderPaymentSettlement;
@@ -84,6 +85,7 @@ class OrderController extends Controller
         MidtransService $midtrans,
         CheckoutPriceCalculator $priceCalculator,
         CheckoutShippingResolver $shippingResolver,
+        ManualShippingRateService $manualShipping,
         CheckoutVoucherResolver $voucherResolver
     ): JsonResponse {
         $validated = $request->validate([
@@ -95,6 +97,8 @@ class OrderController extends Controller
             'payment_method' => ['sometimes', 'required', 'in:manual,manual_transfer,midtrans,cod'],
             'shipping_rate_ids' => ['sometimes', 'array'],
             'shipping_rate_ids.*' => ['required', 'integer', 'min:1'],
+            'shipping_carriers' => ['sometimes', 'array'],
+            'shipping_carriers.*' => ['required', 'string', 'in:jne,jnt,tiki,JNE,JNT,TIKI'],
             'voucher_claim_id' => ['nullable', 'integer', 'min:1'],
             'checkout_type' => ['nullable', 'in:property_booking_fee,property_purchase'],
             'property_survey_request_id' => ['required_with:checkout_type', 'nullable', 'integer', 'exists:property_survey_requests,id'],
@@ -400,6 +404,7 @@ class OrderController extends Controller
             $paymentMethod,
             $priceCalculator,
             $shippingResolver,
+            $manualShipping,
             $voucherResolver,
             $checkoutType,
             $propertySurveyId
@@ -503,14 +508,23 @@ class OrderController extends Controller
                 }
             }
 
-            $shippingBreakdown = $checkoutType !== null
-                ? ['shipping_total' => 0, 'by_shop' => []]
-                : $shippingResolver->resolve(
+            if ($checkoutType !== null) {
+                $shippingBreakdown = ['shipping_total' => 0, 'by_shop' => []];
+            } elseif (! empty($validated['shipping_rate_ids'])) {
+                $shippingBreakdown = $shippingResolver->resolve(
                     $items,
                     $address,
-                    $validated['shipping_rate_ids'] ?? [],
+                    $validated['shipping_rate_ids'],
                     $shops
                 );
+            } else {
+                $shippingBreakdown = $manualShipping->resolveCheckout(
+                    $items,
+                    $address,
+                    $validated['shipping_carriers'] ?? [],
+                    $shops
+                );
+            }
 
             $voucherReservation = null;
 

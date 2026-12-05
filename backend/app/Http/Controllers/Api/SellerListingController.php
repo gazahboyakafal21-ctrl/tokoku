@@ -101,8 +101,12 @@ class SellerListingController extends Controller
         $isFashion = $categorySlug === 'fashion';
         $isVehicle = $validated['type'] === 'product' && $categorySlug === 'vehicles';
         $isProperty = $validated['type'] === 'product' && $categorySlug === 'assets';
+        $isPhysicalProduct = $validated['type'] === 'product' && ! $isProperty;
 
         $categorySpecificRules = [
+            'weight_grams' => $isPhysicalProduct
+                ? ['required', 'integer', 'min:1', 'max:1000000']
+                : ['nullable', 'integer', 'min:1', 'max:1000000'],
             'vehicle_brand' => $isVehicle ? ['required', 'string', 'max:100'] : ['prohibited'],
             'vehicle_model' => $isVehicle ? ['required', 'string', 'max:100'] : ['prohibited'],
             'vehicle_year' => $isVehicle
@@ -193,7 +197,7 @@ class SellerListingController extends Controller
                     'condition' => $validated['condition'],
                     'brand' => isset($validated['brand']) ? trim($validated['brand']) : null,
                     'stock' => $variantRows ? $totalVariantStock : $validated['stock'],
-                    'weight_grams' => $validated['weight_grams'] ?? null,
+                    'weight_grams' => $isProperty ? null : $validated['weight_grams'],
                 ]);
                 foreach ($variantRows as $variant) {
                     $listing->variants()->create($variant);
@@ -278,15 +282,35 @@ class SellerListingController extends Controller
             'free_revision_limit' => ['nullable', 'integer', 'min:0', 'max:100'],
         ]);
 
+        $effectiveCategory = null;
         if (isset($validated['category_id'])) {
-            $category = Category::query()
+            $effectiveCategory = Category::query()
                 ->with('parent')
                 ->findOrFail($validated['category_id']);
-            $categoryType = $category->parent?->type ?? $category->type;
+            $categoryType = $effectiveCategory->parent?->type ?? $effectiveCategory->type;
 
             if ($categoryType !== $listing->type) {
                 throw ValidationException::withMessages([
                     'category_id' => ['Kategori tidak sesuai dengan jenis listing ini.'],
+                ]);
+            }
+        } else {
+            $effectiveCategory = $listing->category()->with('parent')->first();
+        }
+
+        $effectiveCategorySlug = $effectiveCategory?->parent?->slug ?? $effectiveCategory?->slug;
+        $isPhysicalProduct = $listing->type === 'product' && $effectiveCategorySlug !== 'assets';
+        if ($isPhysicalProduct) {
+            if (array_key_exists('weight_grams', $validated) && $validated['weight_grams'] === null) {
+                throw ValidationException::withMessages([
+                    'weight_grams' => ['Berat produk wajib diisi untuk produk kategori selain Aset.'],
+                ]);
+            }
+
+            $existingWeight = (int) ($listing->productDetail?->weight_grams ?? 0);
+            if (isset($validated['category_id']) && ! array_key_exists('weight_grams', $validated) && $existingWeight < 1) {
+                throw ValidationException::withMessages([
+                    'weight_grams' => ['Berat produk wajib diisi untuk produk kategori selain Aset.'],
                 ]);
             }
         }

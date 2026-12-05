@@ -5,9 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\CartItem;
 use App\Models\Listing;
-use App\Models\ShippingService;
-use App\Models\ShippingZonePostcode;
-use App\Services\ShippingCalculator;
+use App\Services\ManualShippingRateService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -16,7 +14,7 @@ class ShippingQuoteController extends Controller
 {
     public function quote(
         Request $request,
-        ShippingCalculator $calculator
+        ManualShippingRateService $manualShipping
     ): JsonResponse {
         $validated = $request->validate([
             'address_id' => ['required', 'integer'],
@@ -28,20 +26,20 @@ class ShippingQuoteController extends Controller
         $address = $request->user()->addresses()
             ->find($validated['address_id']);
 
-        if (!$address) {
+        if (! $address) {
             throw ValidationException::withMessages([
                 'address_id' => ['Alamat tujuan tidak ditemukan.'],
             ]);
         }
 
-        if (!empty($validated['listing_id'])) {
+        if (! empty($validated['listing_id'])) {
             $listing = Listing::query()
                 ->whereKey($validated['listing_id'])
                 ->where('status', 'active')
                 ->with(['shop', 'category', 'productDetail', 'serviceDetail', 'variants'])
                 ->first();
 
-            if (!$listing || !$listing->shop?->isAvailable()) {
+            if (! $listing || ! $listing->shop?->isAvailable()) {
                 throw ValidationException::withMessages([
                     'listing_id' => ['Produk atau toko tidak tersedia.'],
                 ]);
@@ -64,13 +62,13 @@ class ShippingQuoteController extends Controller
                 (int) ($validated['variant_id'] ?? 0)
             );
 
-            if ($listing->variants->isNotEmpty() && !$variant) {
+            if ($listing->variants->isNotEmpty() && ! $variant) {
                 throw ValidationException::withMessages([
                     'variant_id' => ['Pilih varian produk terlebih dahulu.'],
                 ]);
             }
 
-            if (isset($validated['variant_id']) && !$variant) {
+            if (isset($validated['variant_id']) && ! $variant) {
                 throw ValidationException::withMessages([
                     'variant_id' => ['Varian tidak sesuai dengan produk.'],
                 ]);
@@ -124,24 +122,11 @@ class ShippingQuoteController extends Controller
             ]);
         }
 
-        if (empty($address->postal_code)) {
+        if (empty($address->postal_code) && empty($address->city) && empty($address->province)) {
             throw ValidationException::withMessages([
-                'address_id' => ['Kode pos alamat tujuan belum tersedia untuk pengiriman produk fisik.'],
+                'address_id' => ['Alamat tujuan belum lengkap untuk menghitung ongkos kirim.'],
             ]);
         }
-
-        $destination = ShippingZonePostcode::query()
-            ->with('zone')
-            ->where('postal_code', trim($address->postal_code))
-            ->whereHas('zone', fn ($query) => $query->where('is_active', true))
-            ->first();
-
-        $services = ShippingService::query()
-            ->with('carrier')
-            ->where('is_active', true)
-            ->whereHas('carrier', fn ($query) => $query->where('is_active', true))
-            ->orderBy('name')
-            ->get();
 
         $groups = [];
 
@@ -153,75 +138,26 @@ class ShippingQuoteController extends Controller
                 'shop_name' => $shop->name,
                 'origin_postal_code' => $shop->postal_code,
                 'destination_postal_code' => $address->postal_code,
+                'distance_km' => null,
+                'actual_weight_grams' => null,
+                'billable_weight_grams' => null,
                 'available' => false,
                 'message' => null,
                 'options' => [],
             ];
 
-            if (empty($shop->postal_code)) {
-                $group['message'] = 'Kode pos asal toko belum diatur oleh penjual.';
-                $groups[] = $group;
-                continue;
+            try {
+                $quote = $manualShipping->quoteForShop($shop, $address, $shopItems);
+                $group['distance_km'] = $quote['distance_km'];
+                $group['actual_weight_grams'] = $quote['actual_weight_grams'];
+                $group['billable_weight_grams'] = $quote['billable_weight_grams'];
+                $group['options'] = $quote['options'];
+                $group['available'] = count($quote['options']) > 0;
+                $group['message'] = 'Ongkir dihitung otomatis dari berat produk dan jarak pengiriman (kurir manual JNE, JNT, TIKI).';
+            } catch (ValidationException $exception) {
+                $group['message'] = collect($exception->errors())->flatten()->first()
+                    ?: 'Ongkos kirim belum dapat dihitung untuk toko ini.';
             }
-
-            $origin = ShippingZonePostcode::query()
-                ->with('zone')
-                ->where('postal_code', trim($shop->postal_code))
-                ->whereHas('zone', fn ($query) => $query->where('is_active', true))
-                ->first();
-
-            if (!$origin || !$destination) {
-                $group['message'] = 'Zona asal atau tujuan belum tersedia di sistem SiTOKO.';
-                $groups[] = $group;
-                continue;
-            }
-
-            foreach ($services as $service) {
-                try {
-                    $weight = $calculator->calculateBillableWeight(
-                        $shopItems,
-                        $service
-                    );
-                } catch (ValidationException $exception) {
-                    continue;
-                }
-
-                $rate = $calculator->findRate(
-                    $service,
-                    $origin->shipping_zone_id,
-                    $destination->shipping_zone_id,
-                    $weight['billable_weight_grams']
-                );
-
-                if (!$rate) {
-                    continue;
-                }
-
-                $group['options'][] = [
-                    'rate_id' => $rate->id,
-                    'service_id' => $service->id,
-                    'carrier' => $service->carrier->name,
-                    'service' => $service->name,
-                    'estimated_min_days' => $service->estimated_min_days,
-                    'estimated_max_days' => $service->estimated_max_days,
-                    'billable_weight_grams' => $weight['billable_weight_grams'],
-                    'actual_weight_grams' => $weight['actual_weight_grams'],
-                    'volumetric_weight_grams' => $weight['volumetric_weight_grams'],
-                    'shipping_fee' => (int) round((float) $rate->price),
-                    'currency' => 'IDR',
-                    'rate_verified_at' => $rate->verified_at?->toIso8601String(),
-                ];
-            }
-
-            usort(
-                $group['options'],
-                fn ($a, $b) => $a['shipping_fee'] <=> $b['shipping_fee']
-            );
-
-            $group['available'] = count($group['options']) > 0;
-            $group['message'] = $group['available']
-                ? 'Pilihan ongkir berdasarkan tarif terverifikasi.'
-                : 'Belum tersedia tarif aktif dan terverifikasi untuk rute ini.';
 
             $groups[] = $group;
         }

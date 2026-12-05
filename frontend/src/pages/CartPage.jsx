@@ -386,8 +386,8 @@ function CartPage() {
       const missingGroup = groups.find((group) =>
         !group.available || !group.options?.some(
           (option) =>
-            Number(option.rate_id) ===
-            Number(selectedShippingRates[group.shop_id])
+            (option.carrier_code || String(option.rate_id)) ===
+            String(selectedShippingRates[group.shop_id] || '')
         )
       )
 
@@ -410,10 +410,10 @@ function CartPage() {
     if (!isPropertyCheckout) checkoutPayload.address_id = Number(selectedAddress)
 
     if (!isPropertyCheckout && checkoutProductSubtotal > 0 && shippingQuote?.requires_shipping) {
-      checkoutPayload.shipping_rate_ids = Object.fromEntries(
+      checkoutPayload.shipping_carriers = Object.fromEntries(
         shippingQuote.groups.map((group) => [
           String(group.shop_id),
-          Number(selectedShippingRates[group.shop_id]),
+          String(selectedShippingRates[group.shop_id]),
         ])
       )
     }
@@ -636,7 +636,7 @@ function CartPage() {
 
   const selectedShippingTotal = shippingGroups.reduce((total, group) => {
     const option = group.options?.find(
-      (item) => Number(item.rate_id) === Number(selectedShippingRates[group.shop_id])
+      (item) => (item.carrier_code || String(item.rate_id)) === String(selectedShippingRates[group.shop_id] || '')
     )
     return total + Number(option?.shipping_fee || 0)
   }, 0)
@@ -646,7 +646,7 @@ function CartPage() {
       shippingGroups.length > 0 &&
       shippingGroups.every((group) =>
         group.available && group.options?.some(
-          (item) => Number(item.rate_id) === Number(selectedShippingRates[group.shop_id])
+          (item) => (item.carrier_code || String(item.rate_id)) === String(selectedShippingRates[group.shop_id] || '')
         )
       )
     )
@@ -1236,6 +1236,11 @@ function CartPage() {
                       <label htmlFor={`shipping-shop-${group.shop_id}`}>
                         {group.shop_name}
                       </label>
+                      {group.available && group.distance_km != null && group.billable_weight_grams != null && (
+                        <small className="cart-shipping-meta">
+                          Estimasi jarak {group.distance_km} km · Berat tagih {(group.billable_weight_grams / 1000).toLocaleString('id-ID')} kg
+                        </small>
+                      )}
 
                       {group.available ? (
                         <select
@@ -1249,9 +1254,12 @@ function CartPage() {
                             },
                           }))}
                         >
-                          <option value="">Pilih layanan pengiriman</option>
+                          <option value="">Pilih kurir (JNE, JNT, atau TIKI)</option>
                           {group.options.map((option) => (
-                            <option key={option.rate_id} value={option.rate_id}>
+                            <option
+                              key={option.carrier_code || option.rate_id}
+                              value={option.carrier_code || option.rate_id}
+                            >
                               {option.carrier} · {option.service} · {formatPrice(option.shipping_fee)}
                               {option.estimated_min_days && option.estimated_max_days
                                 ? ` · ${option.estimated_min_days}-${option.estimated_max_days} hari`
@@ -1268,7 +1276,7 @@ function CartPage() {
                   ))}
 
                   <p className="cart-shipping-disclaimer">
-                    Tarif referensi berdasarkan sumber terverifikasi, bukan harga real-time.
+                    Ongkir dihitung otomatis dari berat produk dan jarak alamat toko ke alamat pembeli. Penjual mengirim pesanan secara manual melalui ekspedisi pilihanmu (JNE, JNT, atau TIKI).
                   </p>
                 </section>
               )}
@@ -1337,9 +1345,7 @@ function CartPage() {
 
               {!isPropertyCheckout && <div className="cart-summary-note">
                 <PackageCheck size={18} />
-                Ongkir menggunakan tarif referensi terverifikasi. Penjual tetap memproses
-                pengiriman dan memperbarui nomor resi. Pajak saat ini Rp0 karena tarif
-                pajak belum dikonfigurasi.
+                Ongkir dihitung otomatis dari berat produk dan jarak pengiriman menggunakan kurir manual (JNE, JNT, atau TIKI). Penjual memproses pengiriman manual dan memperbarui nomor resi. Pajak saat ini Rp0 karena tarif pajak belum dikonfigurasi.
               </div>}
 
               <div className="cart-summary-total">

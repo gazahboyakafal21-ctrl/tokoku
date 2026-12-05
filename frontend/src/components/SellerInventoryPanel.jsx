@@ -61,6 +61,7 @@ export default function SellerInventoryPanel({ shop }) {
   const [editingListing, setEditingListing] = useState(null)
   const [editPrice, setEditPrice] = useState('')
   const [editStock, setEditStock] = useState('')
+  const [editWeightGrams, setEditWeightGrams] = useState('')
   const [editVariantStocks, setEditVariantStocks] = useState({})
   const [form, setForm] = useState(emptyForm)
   const [error, setError] = useState('')
@@ -74,6 +75,8 @@ export default function SellerInventoryPanel({ shop }) {
   const isFashion = selectedCategoryRoot?.slug === 'fashion'
   const isVehicle = selectedCategoryRoot?.slug === 'vehicles'
   const isProperty = selectedCategoryRoot?.slug === 'assets'
+  const isPhysicalProduct = form.type === 'product' && !isProperty
+  const isEditingProperty = editingListing?.type === 'product' && editingListing?.category?.slug === 'assets'
   const sizes = [...new Set(form.sizesText.split(',').map((value) => value.trim()).filter(Boolean))]
   const colors = [...new Set(form.colorsText.split(',').map((value) => value.trim()).filter(Boolean))]
   const lowStockListings = listings.filter((listing) => {
@@ -164,6 +167,10 @@ export default function SellerInventoryPanel({ shop }) {
       setError('Masukkan setidaknya satu ukuran atau warna.')
       return
     }
+    if (isPhysicalProduct && (!form.weight_grams || Number(form.weight_grams) < 1 || Number(form.weight_grams) > 1000000)) {
+      setError('Berat produk (gram) wajib diisi untuk produk kategori selain Aset.')
+      return
+    }
     if (sizes.length > 10 || colors.length > 10) {
       setError('Maksimal 10 ukuran dan 10 warna per listing.')
       return
@@ -206,7 +213,7 @@ export default function SellerInventoryPanel({ shop }) {
         payload.append('condition', form.condition)
         payload.append('stock', variantCombinations.length ? String(totalVariantStock) : form.stock)
         if (form.brand.trim()) payload.append('brand', form.brand.trim())
-        if (form.weight_grams) payload.append('weight_grams', form.weight_grams)
+        if (isPhysicalProduct && form.weight_grams) payload.append('weight_grams', form.weight_grams)
         sizes.forEach((size) => payload.append('variant_options[size][]', size))
         colors.forEach((color) => payload.append('variant_options[color][]', color))
         variantCombinations.forEach((variant, index) => {
@@ -281,6 +288,7 @@ export default function SellerInventoryPanel({ shop }) {
     setEditingListing(listing)
     setEditPrice(String(listing.price))
     setEditStock(String(listing.product_detail?.stock ?? 0))
+    setEditWeightGrams(listing.product_detail?.weight_grams ? String(listing.product_detail.weight_grams) : '')
     setEditVariantStocks(Object.fromEntries(
       (listing.variants || []).map((variant) => [variant.id, String(variant.stock)])
     ))
@@ -291,12 +299,23 @@ export default function SellerInventoryPanel({ shop }) {
   const saveListingChanges = async (event) => {
     event.preventDefault()
     if (!editingListing) return
+    if (
+      editingListing.type === 'product' &&
+      !isEditingProperty &&
+      (!editWeightGrams || Number(editWeightGrams) < 1 || Number(editWeightGrams) > 1000000)
+    ) {
+      setError('Berat produk (gram) wajib diisi untuk produk kategori selain Aset.')
+      return
+    }
 
     setSaving(true)
     setError('')
     setNotice('')
     const payload = {
       price: Number(editPrice),
+      ...(editingListing.type === 'product' && !isEditingProperty
+        ? { weight_grams: Number(editWeightGrams) }
+        : {}),
       ...(editingListing.variants?.length
         ? {
           variants: editingListing.variants.map((variant) => ({
@@ -485,7 +504,7 @@ export default function SellerInventoryPanel({ shop }) {
 
   const shipOrder = (order) => {
     const draft = shipmentDrafts[order.id] || {}
-    const carrier = draft.carrier?.trim() || order.shipping_details?.carrier || ''
+    const carrier = draft.carrier?.trim() || order.shipping_details?.carrier || 'JNE'
     const trackingNumber = draft.tracking_number?.trim() || ''
     if (!carrier || !trackingNumber) {
       setError('Pilih kurir dan masukkan nomor resi sebelum mengirim pesanan.')
@@ -652,10 +671,21 @@ export default function SellerInventoryPanel({ shop }) {
                   Stok
                   <input name="stock" type="number" min="1" max="100000" value={form.stock} onChange={updateForm} required />
                 </label>}
-                <label>
-                  Berat (gram)
-                  <input name="weight_grams" type="number" min="1" value={form.weight_grams} onChange={updateForm} placeholder="Contoh: 500" />
-                </label>
+                {isPhysicalProduct && (
+                  <label>
+                    Berat (gram) <span>*</span>
+                    <input
+                      name="weight_grams"
+                      type="number"
+                      min="1"
+                      max="1000000"
+                      value={form.weight_grams}
+                      onChange={updateForm}
+                      required
+                      placeholder="Contoh: 500"
+                    />
+                  </label>
+                )}
                 {isFashion && (
                   <label className="seller-variant-toggle">
                     <input
@@ -896,6 +926,19 @@ export default function SellerInventoryPanel({ shop }) {
               required
             />
           </label>
+          {editingListing.type === 'product' && !isEditingProperty && (
+            <label>
+              Berat (gram) <span>*</span>
+              <input
+                type="number"
+                min="1"
+                max="1000000"
+                value={editWeightGrams}
+                onChange={(event) => setEditWeightGrams(event.target.value)}
+                required
+              />
+            </label>
+          )}
           {editingListing.type === 'product' && (editingListing.variants?.length ? (
             <div className="seller-variant-stock-list">
               {editingListing.variants.map((variant) => (
@@ -957,6 +1000,7 @@ export default function SellerInventoryPanel({ shop }) {
                 <p>{listing.category?.name || 'Tanpa kategori'} · {listing.type === 'product' ? 'Produk' : 'Layanan'}</p>
                 {listing.product_detail?.brand && <small>Merek: {listing.product_detail.brand}</small>}
                 {listing.product_detail && <small>Stok: {listing.product_detail.stock}</small>}
+                {listing.product_detail?.weight_grams && <small>Berat: {listing.product_detail.weight_grams} gram</small>}
                 {listing.type === 'service' && (
                   <small>
                     DP: {listing.service_detail?.dp_percentage
@@ -1175,18 +1219,20 @@ export default function SellerInventoryPanel({ shop }) {
                       }}
                     >
                       <label>
-                        Kurir
-                        <input
-                          type="text"
+                        Kurir (pengiriman manual)
+                        <select
                           required
-                          maxLength={100}
-                          value={shipmentDrafts[order.id]?.carrier ?? order.shipping_details?.carrier ?? ''}
+                          disabled={Boolean(order.shipping_details?.carrier)}
+                          value={shipmentDrafts[order.id]?.carrier ?? order.shipping_details?.carrier ?? 'JNE'}
                           onChange={(event) => setShipmentDrafts((current) => ({
                             ...current,
                             [order.id]: { ...current[order.id], carrier: event.target.value },
                           }))}
-                          placeholder="Nama kurir"
-                        />
+                        >
+                          <option value="JNE">JNE</option>
+                          <option value="JNT">JNT</option>
+                          <option value="TIKI">TIKI</option>
+                        </select>
                       </label>
                       <label>
                         Nomor resi

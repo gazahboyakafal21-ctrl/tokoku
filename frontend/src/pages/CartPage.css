@@ -970,10 +970,15 @@
 }
 
 .cart-shipping-status,
+.cart-shipping-meta,
 .cart-shipping-disclaimer {
   margin: 0;
   font-size: 0.82rem;
   line-height: 1.5;
+}
+
+.cart-shipping-meta {
+  color: var(--tokoku-muted, #687d88);
 }
 
 .cart-shipping-status.error {

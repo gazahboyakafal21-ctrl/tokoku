@@ -1020,6 +1020,7 @@ class MarketplaceFeatureTest extends TestCase
                 'status' => 'active',
                 'condition' => 'new',
                 'stock' => 10,
+                'weight_grams' => 300,
                 'variant_options' => [
                     'size' => ['S', 'M'],
                     'color' => ['Hitam', 'Putih'],
@@ -1156,6 +1157,7 @@ class MarketplaceFeatureTest extends TestCase
                 'price' => 10000,
                 'condition' => 'new',
                 'stock' => 1,
+                'weight_grams' => 500,
             ])
             ->assertUnprocessable()
             ->assertJsonValidationErrors('brand');
@@ -1170,6 +1172,7 @@ class MarketplaceFeatureTest extends TestCase
                 'condition' => 'new',
                 'brand' => 'Contoh Brand',
                 'stock' => 1,
+                'weight_grams' => 500,
             ])
             ->assertCreated()
             ->assertJsonPath('listing.product_detail.brand', 'Contoh Brand');

@@ -103,6 +103,7 @@ class SellerListingCategoryTest extends TestCase
                 'status' => 'draft',
                 'condition' => 'good',
                 'stock' => 5,
+                'weight_grams' => 400,
             ])
             ->assertCreated();
 
@@ -135,6 +136,7 @@ class SellerListingCategoryTest extends TestCase
                 'status' => 'active',
                 'condition' => 'good',
                 'stock' => 5,
+                'weight_grams' => 400,
             ])
             ->assertCreated()
             ->json('listing.id');
@@ -166,6 +168,7 @@ class SellerListingCategoryTest extends TestCase
                 'status' => 'active',
                 'condition' => 'new',
                 'stock' => 5,
+                'weight_grams' => 300,
                 'variant_options' => ['size' => ['M'], 'color' => ['Hitam']],
                 'variants' => [['size' => 'M', 'color' => 'Hitam', 'stock' => 5]],
             ])
@@ -199,6 +202,7 @@ class SellerListingCategoryTest extends TestCase
                 'status' => 'draft',
                 'condition' => 'good',
                 'stock' => 1,
+                'weight_grams' => 1000000,
                 'vehicle_brand' => 'Toyota',
                 'vehicle_model' => 'Avanza',
                 'vehicle_year' => 2022,
