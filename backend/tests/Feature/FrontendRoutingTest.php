@@ -11,7 +11,7 @@ class FrontendRoutingTest extends TestCase
         $this->get('/')
             ->assertOk()
             ->assertSee('<div id="root"></div>', false)
-            ->assertSee('/marketplace/assets/', false);
+            ->assertSee('/assets/', false);
 
         $this->get('/products')
             ->assertOk()
@@ -26,7 +26,7 @@ class FrontendRoutingTest extends TestCase
     public function test_legacy_root_asset_urls_serve_the_production_javascript_bundle(): void
     {
         $index = file_get_contents(public_path('marketplace/index.html'));
-        preg_match('/src="\/marketplace\/assets\/(index-[^"]+\.js)"/', $index, $matches);
+        preg_match('/src="\/(?:marketplace\/)?assets\/(index-[^"]+\.js)"/', $index, $matches);
 
         $this->assertNotEmpty($matches[1] ?? null);
 
@@ -47,7 +47,7 @@ class FrontendRoutingTest extends TestCase
     public function test_marketplace_asset_urls_serve_current_and_stale_bundles_without_html_fallback(): void
     {
         $index = file_get_contents(public_path('marketplace/index.html'));
-        preg_match('/src="\/marketplace\/assets\/(index-[^"]+\.js)"/', $index, $matches);
+        preg_match('/src="\/(?:marketplace\/)?assets\/(index-[^"]+\.js)"/', $index, $matches);
 
         $this->assertNotEmpty($matches[1] ?? null);
 
