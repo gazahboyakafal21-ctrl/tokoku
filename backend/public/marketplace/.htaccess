@@ -1,6 +1,5 @@
 <IfModule mod_rewrite.c>
     RewriteEngine On
-    RewriteBase /
 
     RewriteRule ^index\.html$ - [L]
 
@@ -8,5 +7,11 @@
     RewriteCond %{REQUEST_FILENAME} -d
     RewriteRule ^ - [L]
 
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_URI} (?:^|/)assets/index-[^/]+\.(?:js|css)$ [NC]
+    RewriteCond %{DOCUMENT_ROOT}/index.php -f
+    RewriteRule ^ /index.php [L]
+
+    RewriteCond %{REQUEST_URI} !\.(?:js|css|map|svg|png|jpe?g|gif|webp|ico|woff2?|ttf|eot|json)$ [NC]
     RewriteRule ^ index.html [L]
 </IfModule>

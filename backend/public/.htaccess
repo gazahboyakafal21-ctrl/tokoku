@@ -13,8 +13,10 @@
     RewriteCond %{HTTP:x-xsrf-token} .
     RewriteRule .* - [E=HTTP_X_XSRF_TOKEN:%{HTTP:X-XSRF-Token}]
 
-    # Keep root-level asset URLs working for clients with cached pre-marketplace HTML.
+    # Keep root-level asset URLs working when present; otherwise let Laravel handle fallback/404.
+    RewriteCond %{DOCUMENT_ROOT}/marketplace/assets/$1 -f
     RewriteRule ^assets/(.*)$ marketplace/assets/$1 [L]
+    RewriteCond %{DOCUMENT_ROOT}/marketplace/$1 -f
     RewriteRule ^(favicon\.svg|icons\.svg)$ marketplace/$1 [L]
 
     # Redirect Trailing Slashes If Not A Folder...

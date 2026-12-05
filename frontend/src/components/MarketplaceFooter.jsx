@@ -5,7 +5,7 @@ export default function MarketplaceFooter() {
     <footer className="site-footer">
       <div className="container footer-inner">
         <Link className="brand footer-brand" to="/">
-          <img className="brand-mark" src="/favicon.svg" alt="" />
+          <img className="brand-mark" src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" />
           <span className="brand-wordmark">
             <span className="brand-title">SiTOKO</span>
             <span className="brand-tagline">- Serba Ada</span>

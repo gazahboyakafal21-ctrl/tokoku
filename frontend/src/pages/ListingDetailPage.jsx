@@ -383,8 +383,8 @@ function ListingDetailPage() {
                     </span>
                   </p>
                   <div className="listing-detail-rating">
-                    <RatingStars rating={response.shop_rating.average} />
-                    <span>{response.shop_rating.average.toFixed(1)} ({response.shop_rating.count} ulasan toko)</span>
+                    <RatingStars rating={Number(response.shop_rating?.average ?? 0)} />
+                    <span>{Number(response.shop_rating?.average ?? 0).toFixed(1)} ({response.shop_rating?.count ?? 0} ulasan toko)</span>
                   </div>
                   <strong className="listing-detail-price">{formatPrice(listing.price)}</strong>
                   {listing.type === 'service' && listing.service_detail?.dp_percentage != null && (
@@ -649,9 +649,9 @@ function ListingDetailPage() {
                     <h2>Rating dan komentar toko</h2>
                   </div>
                   <div className="shop-rating-summary">
-                    <RatingStars rating={response.shop_rating.average} />
-                    <strong>{response.shop_rating.average.toFixed(1)}</strong>
-                    <span>{response.shop_rating.count} rating</span>
+                    <RatingStars rating={Number(response.shop_rating?.average ?? 0)} />
+                    <strong>{Number(response.shop_rating?.average ?? 0).toFixed(1)}</strong>
+                    <span>{response.shop_rating?.count ?? 0} rating</span>
                   </div>
                 </div>
 

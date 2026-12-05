@@ -127,7 +127,7 @@ export default function MarketplaceHeader() {
       <header className="site-header">
         <div className="container header-main">
           <Link className="brand" to="/" aria-label="SiTOKO - Serba Ada beranda">
-            <img className="brand-mark" src="/favicon.svg" alt="" />
+            <img className="brand-mark" src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" />
             <span className="brand-wordmark">
               <span className="brand-title">SiTOKO</span>
               <span className="brand-tagline">- Serba Ada</span>

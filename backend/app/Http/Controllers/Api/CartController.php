@@ -24,7 +24,7 @@ class CartController extends Controller
             ->orderBy('id')
             ->with([
                 'listing.shop:id,name,slug,status',
-                'listing.category:id,name',
+                'listing.category:id,name,slug',
                 'listing.images',
                 'listing.productDetail',
                 'listing.serviceDetail',
